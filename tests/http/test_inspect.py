@@ -292,6 +292,22 @@ def test_kind_enum_includes_registered_extension(client, inspect):
     assert {"state", "mods", "refs", "extensions"}.issubset(set(enum)), enum
 
 
+def test_skin_partition_arguments(client, inspect):
+    schema = inspect.get("inputSchema", {}).get("properties", {}).get("skinPartitions")
+    if schema is None:
+        pytest.skip("this host does not advertise skin partition capture")
+    assert schema["properties"]["action"]["enum"] == ["start", "read", "cancel"]
+    # Invalid requests must fail before arming any hooks or dispatching to a renderer.
+    for args in (
+        {"kind": "state", "skinPartitions": {"action": "start"}},
+        {"kind": "draws", "reset": True, "skinPartitions": {"action": "start"}},
+        {"kind": "draws", "skinPartitions": {"action": "read"}},
+        {"kind": "draws", "skinPartitions": {"action": "cancel", "id": -1}},
+    ):
+        status, body = client.call("inspect", args)
+        assert status == 400, (args, body)
+
+
 def test_unknown_kind_400(client, inspect):
     require_enum(inspect, "kind", "extensions")  # feature present → unknown kind is a clean 400
     status, body = client.call("inspect", {"kind": "NoSuchKindXYZ"})

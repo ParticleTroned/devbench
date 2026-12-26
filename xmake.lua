@@ -150,6 +150,9 @@ add_rules("commonlibsse-ng.plugin", {
 
 -- sources
 add_files("src/**.cpp")
+if has_config("performance_profile") then
+    remove_files("src/SkinPartitionCapture.cpp", "src/SkinPartitionLogic.cpp")
+end
 -- RecordingsMenu.cpp is SMF/cimgui and PCH-free — it belongs only to devbench-UI. The glob above
 -- would otherwise also compile it here with the real-imgui PCH, which conflicts.
 remove_files("src/RecordingsMenu.cpp")
@@ -229,6 +232,7 @@ add_files("src/InspectLogic.cpp") -- lights scope/budget/ordering and the handsR
 add_files("src/ReplayTrajectory.cpp") -- pose keyframe sampling/interpolation; pure logic
 add_files("src/RecordingActivity.cpp") -- activity contract + input/trajectory interleave; pure logic
 add_files("src/DrawStatsLogic.cpp")
+add_files("src/SkinPartitionLogic.cpp")
 add_files("src/RunStatusLogic.cpp") -- run-status transcript compaction; pure logic
 add_files("src/NodeRecordingLogic.cpp") -- node-name list validation for record nodes; pure logic
 add_headerfiles("tests/*.h")

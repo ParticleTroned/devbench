@@ -40,6 +40,7 @@
 #include "SaveDelete.h"
 #include "ScenarioPolicy.h"
 #include "Server.h"
+#include "SkinPartitionCapture.h"
 #include "TimeScaleControl.h"
 #include "ToolExtensions.h"
 #include "ToolRegistry.h"
@@ -1512,6 +1513,25 @@ namespace dvb
 		json InspectHandler(const json& a_args, const ToolContext& a_ctx)
 		{
 			const std::string kind = a_args.value("kind", std::string("state"));
+
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
+			if (a_args.contains("skinPartitions")) {
+				if (kind != "draws" || a_args.contains("reset"))
+					throw ToolError(400, "skinPartitions requires kind=draws without reset");
+				const auto request = SkinPartitionLogic::Parse(a_args.at("skinPartitions"));
+				if (ToolExtensions::Find("inspect", "draws"))
+					throw ToolError(409, "Skin partitions unavailable while a renderer provides draws");
+				auto result = request.action == SkinPartitionLogic::Action::kRead ?
+				                  SkinPartitionCapture::Query(request) :
+				                  MainThread::RunAndWait([request]() {
+									  return request.action == SkinPartitionLogic::Action::kStart ?
+									             DrawStats::StartSkinPartitions() :
+									             SkinPartitionCapture::Query(request);
+								  });
+				result["pid"] = GetCurrentProcessId();
+				return json{ { "source", DrawStatsLogic::kOwnSource }, { "skinPartitions", std::move(result) } };
+			}
+#endif
 
 			// The one inspect kind answered WITHOUT RunAndWait: it probes the main thread's
 			// responsiveness, so it must not depend on it (mirrors GET /api/health).
@@ -3376,6 +3396,12 @@ namespace dvb
 				"devbench's hooks are installed by the first draws call; a renderer mod that registers inspect key 'draws' "
 				"(RegisterToolExtension) answers instead, and devbench's hooks are then never installed or pass every call "
 				"through. Every reply names its source: 'devbench', or the provider's descriptor 'source'. "
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
+				"With DevBench's own draws, skinPartitions.action='start' arms one complete Present interval without resetting "
+				"draws. Pass its id to 'read' (optional shape substring filter, offset and limit) or 'cancel'. Completed rows "
+				"count DrawPartition calls and true returns. Repeats require the same geometry setup, mesh, partition and "
+				"render scope. Null setup means unattributed. Do not combine with reset. "
+#endif
 				"'registrants' → who has requested the C-ABI interface and what they registered "
 				"through it { consumers:[{name,atEpoch,atFrame}], registrations:[{kind,name,atEpoch,"
 				"atFrame,replaced}], capabilities:{capture,inspect,menu → [registered keys]} } — "
@@ -3409,6 +3435,20 @@ namespace dvb
 									{ "reset", json{ { "type", "boolean" }, { "description", "draws: begin a new counting window after this reading" } } },
 								} },
 			};
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
+			inspect.inputSchema["properties"]["skinPartitions"] = json{
+				{ "type", "object" }, { "additionalProperties", false },
+				{ "description", "draws only. Start a single-frame skin partition trace, read a page or cancel by id." },
+				{ "required", json::array({ "action" }) },
+				{ "properties", json{
+									{ "action", json{ { "enum", json::array({ "start", "read", "cancel" }) }, { "type", "string" } } },
+									{ "filter", json{ { "description", "read only. Case-insensitive shape substring, up to 128 UTF-8 bytes." }, { "maxLength", 128 }, { "type", "string" } } },
+									{ "id", json{ { "description", "Required for read and cancel. Use the id from start." }, { "maximum", 4294967295 }, { "minimum", 1 }, { "type", "integer" } } },
+									{ "limit", json{ { "description", "read only. Maximum rows, default 100." }, { "maximum", 256 }, { "minimum", 1 }, { "type", "integer" } } },
+									{ "offset", json{ { "description", "read only. Start at nextOffset from the preceding page." }, { "maximum", 8192 }, { "minimum", 0 }, { "type", "integer" } } },
+								} }
+			};
+#endif
 			return inspect;
 		}
 
