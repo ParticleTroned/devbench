@@ -69,12 +69,17 @@ plugin tool registration. SKSE lifecycle messages remain available for load
 completion. The transport still has listener/event delivery threads; there
 is no per-frame polling or observer installed by this profile.
 
-Use production CSX with the `csx.performance` 1.0, `csx.profiler` 1.3 and
+Use production CSX with `csx.performance` 1.0 or 1.1, `csx.profiler` 1.3 and
 `csx.screenshot` 1.0 public APIs. Instrumentation flags must be zero: the
 adapter refuses CSX built with its developer bridge or Tracy enabled.
 The API headers in `include/CSX/` mirror [CSX](https://github.com/ParticleTroned/skyrim-community-shaders)'s `include/VRAPI/` contracts;
 keep their declarations synchronized when updating an ABI. No CSX private headers
 or render hooks are used.
+
+The performance tool forwards `matrix` and `dlssPreset` for
+`start_upscaling_sweep`. CSX chooses the VR submit route. Performance API
+1.1 adds the read-only `hardware_status` action. On 1.0 that action returns
+a conflict before dispatch. Unsupported schemas fail closed.
 
 Every CSX tool request uses `contractMajor: 1`, `clientId`, `commandId` and
 `action`. Use a stable client ID, a new command ID per mutation and the same
