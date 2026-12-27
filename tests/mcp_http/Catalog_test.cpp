@@ -1,7 +1,7 @@
-#include "EventBus.h"
-#include "MainThread.h"
-#include "McpAdapter.h"
-#include "ToolRegistry.h"
+#include "core/EventBus.h"
+#include "core/MainThread.h"
+#include "core/McpAdapter.h"
+#include "core/ToolRegistry.h"
 #include "test_framework.h"
 #include <chrono>
 #include <mcp_server.h>

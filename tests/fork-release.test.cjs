@@ -91,9 +91,12 @@ test("fork releases tag source commits without version commits", () => {
     fork.repositoryUrl,
     "https://github.com/ParticleTroned/devbench.git",
   );
-  assert.deepEqual(pluginOptions(upstream, "@semantic-release/git").assets, [
+  const upstreamVersions = [
     "xmake.lua",
-  ]);
+    "CMakeLists.txt",
+    "vcpkg.json",
+  ];
+  assert.deepEqual(pluginOptions(upstream, "@semantic-release/git").assets, upstreamVersions);
   const forkPlugins = fork.plugins.map((plugin) =>
     Array.isArray(plugin) ? plugin[0] : plugin,
   );
@@ -105,7 +108,10 @@ test("fork releases tag source commits without version commits", () => {
     upstream,
     "@google/semantic-release-replace-plugin",
   ).replacements.flatMap((replacement) => replacement.files);
-  assert.deepEqual(upstreamFiles, ["xmake.lua"]);
+  assert.deepEqual(upstreamFiles, upstreamVersions);
+  const { "version-string": version } = JSON.parse(readFileSync(join(repositoryRoot, "vcpkg.json"), "utf8"));
+  assert.ok(readFileSync(join(repositoryRoot, "xmake.lua"), "utf8").includes(`local version = "${version}"`));
+  assert.ok(readFileSync(join(repositoryRoot, "CMakeLists.txt"), "utf8").includes(`set(VERSION ${version})`));
 });
 
 test("release builds fetch tags and use the new tag as their ref", () => {
@@ -113,13 +119,14 @@ test("release builds fetch tags and use the new tag as their ref", () => {
     join(repositoryRoot, ".github/workflows/release.yaml"),
     "utf8",
   );
-  const buildWorkflow = readFileSync(
-    join(repositoryRoot, ".github/workflows/_build.yaml"),
-    "utf8",
-  );
-  assert.match(
-    releaseWorkflow,
-    /ref: \${{ needs\.semantic-release\.outputs\.new_release_git_tag }}/,
-  );
-  assert.match(buildWorkflow, /fetch-depth: 0/);
+  for (const name of ["_build.yaml", "_build-fallout.yaml"]) {
+    const build = readFileSync(join(repositoryRoot, ".github/workflows", name), "utf8");
+    assert.match(build, /fetch-depth: 0/);
+    const job = releaseWorkflow.split(`uses: ./.github/workflows/${name}`)[1];
+    assert.ok(job, `Missing release build for ${name}`);
+    assert.match(
+      job.split(/\n  \S/)[0],
+      /ref: \${{ needs\.semantic-release\.outputs\.new_release_git_tag }}/,
+    );
+  }
 });

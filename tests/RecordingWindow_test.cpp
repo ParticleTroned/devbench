@@ -1,5 +1,5 @@
 #include "RecordingWindow.h"
-#include "VRInputState.h"
+#include "core/VRInputState.h"
 #include "test_framework.h"
 
 using namespace dvb;

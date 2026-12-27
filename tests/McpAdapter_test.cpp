@@ -1,8 +1,8 @@
 #include "test_framework.h"
 
-#include "EventBus.h"
-#include "McpAdapter.h"
-#include "ToolRegistry.h"
+#include "core/EventBus.h"
+#include "core/McpAdapter.h"
+#include "core/ToolRegistry.h"
 
 #include <mcp_server.h>
 
