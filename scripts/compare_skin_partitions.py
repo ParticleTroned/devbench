@@ -29,6 +29,35 @@ class Reader:
         return bytes(self.take(size)).rstrip(b"\0").decode("utf-8", "strict")
 
 
+def partition_counts(block):
+    """Count populated slots by walking each stream-100 partition, including its variable arrays."""
+    table = Reader(block)
+    slots, size, stride, _ = struct.unpack("<IIIQ", table.take(20))
+    table.take(size)
+    if slots > 65536 or slots * 24 > len(table.data) or (size and (not stride or size % stride)):
+        raise ValueError("invalid NIF partition header")
+    populated = 0
+    for _ in range(slots):
+        vertices, triangles, bones, strips, _ = struct.unpack("<5H", table.take(10))
+        table.take(2 * bones)
+        if table.integer(1):
+            table.take(2 * vertices)
+        if table.integer(1):
+            table.take(16 * vertices)
+        lengths = table.take(2 * strips)
+        if table.integer(1):
+            indices = sum(n for n, in struct.iter_unpack("<H", lengths)) if strips else 3 * triangles
+            table.take(2 * indices)
+        if table.integer(1):
+            table.take(4 * vertices)
+        # LOD, global vertex buffer flag, descriptor and the SSE triangle copy.
+        table.take(10 + 6 * triangles)
+        populated += bool(triangles)
+    if table.data:
+        raise ValueError("unexpected data after NIF partitions")
+    return slots, populated
+
+
 def nif_counts(data):
     """Follow shape -> skin instance -> NiSkinPartition. Slots can include empty partitions."""
     src = Reader(data)
@@ -56,6 +85,7 @@ def nif_counts(data):
     if src.data:
         raise ValueError("unexpected data after NIF roots")
 
+    tables = {}
     counts = defaultdict(list)
     for kind, block in zip(kinds, blocks):
         if kind not in {"BSTriShape", "BSSubIndexTriShape", "BSDynamicTriShape", "BSMeshLODTriShape"}:
@@ -76,13 +106,9 @@ def nif_counts(data):
             continue
         if partition >= count or kinds[partition] != "NiSkinPartition":
             raise ValueError("skin has an invalid partition reference")
-        table = Reader(blocks[partition])
-        slots = table.integer()
-        size = table.integer()
-        table.take(12 + size)
-        if slots > 65536 or slots * 24 > len(table.data):
-            raise ValueError("invalid NIF partition count")
-        counts[names[name]].append(slots)
+        if partition not in tables:
+            tables[partition] = partition_counts(blocks[partition])
+        counts[names[name]].append(tables[partition])
     return counts
 
 
@@ -97,10 +123,12 @@ def compare(counts, pages):
         page = reply["skinPartitions"]
         if reply["source"] != "devbench" or page["state"] != "complete" or page["incomplete"] is not False:
             raise ValueError("a complete, fully attributed DevBench capture is required")
+        if any(type(page[k]) is not int or page[k] < 1 for k in ("id", "pid", "frame", "attempted")):
+            raise ValueError("invalid capture identity or attempt count")
         key = (page["pid"], page["id"], page["frame"], page["filter"], page["attempted"])
         if identity is None:
             identity = key
-        if identity != key or page["offset"] != offset or offset is None:
+        if identity != key or type(page["offset"]) is not int or page["offset"] != offset or offset is None:
             raise ValueError("mixed, missing or out-of-order capture pages")
         rows = page["rows"]
         if not isinstance(rows, list) or not 1 <= len(rows) <= 256 or not 1 <= page["attempted"] <= 8192:
@@ -120,11 +148,13 @@ def compare(counts, pages):
                     or row["setup"] <= 0 or row["mesh"] <= 0
                     or not 0 <= row["partition"] < row["runtimePartitions"] <= 0xFFFFFFFF):
                 raise ValueError("invalid runtime partition attribution")
+            slots, populated = counts[name][0]
             scope = (row["mesh"], row["setup"], row["pass"], row["cascade"], row["target"])
             group = groups.setdefault(scope, {
                 "shape": name, "mesh": row["mesh"], "setup": row["setup"], "pass": row["pass"],
                 "cascade": row["cascade"], "target": row["target"], "technique": row["technique"],
-                "nifPartitions": counts[name][0], "runtimePartitions": row["runtimePartitions"],
+                "nifPartitions": slots, "nifNonemptyPartitions": populated,
+                "runtimePartitions": row["runtimePartitions"],
                 "attempted": 0, "submitted": 0, "repeated": 0, "submittedIndices": set(),
             })
             if (name != group["shape"] or group["runtimePartitions"] != row["runtimePartitions"]
@@ -142,6 +172,7 @@ def compare(counts, pages):
     for group in groups.values():
         group["submittedIndices"] = sorted(group["submittedIndices"])
         group["skipped"] = group["attempted"] - group["submitted"]
+        group["submittedDelta"] = group["submitted"] - group["nifNonemptyPartitions"]
         group["partitionDelta"] = group["runtimePartitions"] - group["nifPartitions"]
     return list(groups.values())
 

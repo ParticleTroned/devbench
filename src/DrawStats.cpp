@@ -467,10 +467,10 @@ namespace dvb::DrawStats
 			if (g_lastPresent)
 				g_live.frameTicks.fetch_add(static_cast<std::uint64_t>(now - g_lastPresent), std::memory_order_relaxed);
 			g_lastPresent = now;
-			g_live.frames.fetch_add(1, std::memory_order_relaxed);
+			const auto frame = g_live.frames.fetch_add(1, std::memory_order_relaxed) + 1;
 #ifndef DEVBENCH_PERFORMANCE_PROFILE
 			if (SkinPartitionCapture::pending.load(std::memory_order_acquire))
-				SkinPartitionCapture::Present(g_live.frames.load(std::memory_order_relaxed));
+				SkinPartitionCapture::Present(frame);
 #endif
 			const HRESULT hr = g_present(a_swap, a_sync, a_flags);
 			t_target = -1;
@@ -570,9 +570,8 @@ namespace dvb::DrawStats
 		Arm();
 		if (StoodDown() || !g_d3dHooked)
 			throw ToolError(409, "Skin partitions require DevBench's own D3D11 draw observer");
-		for (const auto& slot : g_slots)
-			if (*slot.at != slot.ours)
-				throw ToolError(409, "Draw hook replaced: " + std::string(slot.name));
+		if (!SkinPartitionCapture::ScopeHooksIntact())
+			throw ToolError(409, "A DevBench draw hook was replaced");
 		return SkinPartitionCapture::Start();
 	}
 #endif
@@ -598,6 +597,12 @@ namespace dvb::DrawStats
 #ifndef DEVBENCH_PERFORMANCE_PROFILE
 namespace dvb::SkinPartitionCapture
 {
+	bool ScopeHooksIntact()
+	{
+		// Arm publishes the fixed list before a capture can start.
+		return std::ranges::all_of(DrawStats::g_slots, [](const auto& slot) { return *slot.at == slot.ours; });
+	}
+
 	Scope CurrentScope()
 	{
 		using namespace DrawStats;

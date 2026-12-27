@@ -90,8 +90,8 @@ jobs:
           python -m pip install "pytest>=7.0" "requests>=2.28"
           python -m pytest tests/http/test_camera_freecam_safety.py tests/http/test_camera_freecam.py -q
 
-      - name: Check input discovery without a game
-        run: python -m pytest tests/http/test_input_contract.py -q
+      - name: Check input and skin partition contracts without a game
+        run: python -m pytest tests/http/test_input_contract.py tests/http/test_skin_partitions_contract.py -q
 
       - name: Stage binaries
         shell: pwsh

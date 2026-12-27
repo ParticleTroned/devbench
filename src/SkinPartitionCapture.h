@@ -17,6 +17,8 @@ namespace dvb::SkinPartitionCapture
 
 	/// The calling thread's current shadow or main render target scope.
 	Scope CurrentScope();
+	/// Check that both the target and Present hooks still delimit a valid capture.
+	bool ScopeHooksIntact();
 
 	inline std::atomic<bool>          pending{};
 	inline std::atomic<std::uint32_t> recording{};

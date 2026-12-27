@@ -9,6 +9,7 @@
 #include <map>
 #include <set>
 #include <tuple>
+#include <utility>
 
 namespace dvb::SkinPartitionLogic
 {
@@ -54,19 +55,46 @@ namespace dvb::SkinPartitionLogic
 		return result;
 	}
 
-	void Frame::Record(std::uint32_t a_id, const Attempt& a_event) noexcept
+	bool Frame::Begin(std::uint32_t a_id) noexcept
 	{
 		if (a_id != id)
+			return false;
+		if (attempts.size() + inFlight + invalid >= kMaxAttempts) {
+			++dropped;
+			return false;
+		}
+		++inFlight;
+		return true;
+	}
+
+	void Frame::Record(std::uint32_t a_id, const Attempt& a_event) noexcept
+	{
+		if (a_id != id || !inFlight)
 			return;
+		--inFlight;
 		if (!a_event.geometry || !a_event.skin || a_event.index >= a_event.count) {
 			++invalid;
 			return;
 		}
-		if (attempts.size() >= kMaxAttempts) {
-			++dropped;
-			return;
-		}
 		attempts.push_back(a_event);
+	}
+
+	const std::vector<Frame::Result>& Frame::Results() const
+	{
+		std::call_once(indexed, [this] {
+			using Key = std::tuple<std::uint32_t, std::size_t, std::uint32_t, DrawStatsLogic::Pass, int, int>;
+			std::set<Key>                                                    submitted;
+			std::map<std::pair<std::uintptr_t, std::uintptr_t>, std::size_t> meshes;
+			std::vector<Result>                                              rows;
+			rows.reserve(attempts.size());
+			for (const auto& e : attempts) {
+				const auto mesh = meshes.try_emplace(std::pair{ e.geometry, e.skin }, meshes.size() + 1).first->second;
+				const bool repeat = e.submitted && e.setup && !submitted.emplace(e.setup, mesh, e.index, e.pass, e.cascade, e.target).second;
+				rows.push_back({ mesh, FromGame(e.name.data()), repeat });
+			}
+			results = std::move(rows);
+		});
+		return results;
 	}
 
 	json Reading(const Frame& a_frame, const Request& a_request)
@@ -74,18 +102,14 @@ namespace dvb::SkinPartitionLogic
 		if (a_request.id != a_frame.id)
 			throw ToolError(409, "Skin partition capture id changed");
 
-		// The same mesh can be submitted by many lights, techniques and eyes in one frame.
-		using Key = std::tuple<std::uint32_t, std::uintptr_t, std::uintptr_t, std::uint32_t, DrawStatsLogic::Pass, int, int>;
-		std::set<Key>                                                    submitted;
-		std::map<std::pair<std::uintptr_t, std::uintptr_t>, std::size_t> meshes;
-		std::size_t                                                      matches = 0, successes = 0, repeats = 0, unattributed = 0;
-		json                                                             rows = json::array();
-		for (const auto& e : a_frame.attempts) {
-			const auto mesh = meshes.try_emplace(std::pair{ e.geometry, e.skin }, meshes.size() + 1).first->second;
-			const auto name = FromGame(e.name.data());
+		const auto& results = a_frame.Results();
+		std::size_t matches = 0, successes = 0, repeats = 0, unattributed = 0;
+		json        rows = json::array();
+		for (std::size_t i = 0; i < results.size(); ++i) {
+			const auto& [mesh, name, repeat] = results[i];
 			if (!InspectLogic::NameMatches(name, a_request.filter))
 				continue;
-			const bool repeat = e.submitted && e.setup && !submitted.emplace(e.setup, e.geometry, e.skin, e.index, e.pass, e.cascade, e.target).second;
+			const auto& e = a_frame.attempts[i];
 			successes += e.submitted;
 			repeats += repeat;
 			unattributed += !e.setup;
@@ -100,13 +124,15 @@ namespace dvb::SkinPartitionLogic
 				{ "triangles", e.triangles }, { "bones", e.bones },
 				{ "submitted", e.submitted }, { "repeated", e.setup ? json(repeat) : json(nullptr) } });
 		}
+		// Native calls still in flight at Present cannot safely contribute results.
+		const auto dropped = a_frame.dropped + a_frame.inFlight;
 		const auto next = a_request.offset + rows.size();
 		return {
 			{ "id", a_frame.id }, { "state", "complete" }, { "frame", a_frame.number },
 			{ "attempted", matches }, { "submitted", successes }, { "skipped", matches - successes },
 			{ "repeated", repeats }, { "unattributed", unattributed },
-			{ "dropped", a_frame.dropped }, { "invalid", a_frame.invalid },
-			{ "incomplete", a_frame.dropped != 0 || a_frame.invalid != 0 || unattributed != 0 },
+			{ "dropped", dropped }, { "invalid", a_frame.invalid },
+			{ "incomplete", dropped != 0 || a_frame.invalid != 0 || unattributed != 0 },
 			{ "filter", a_request.filter }, { "offset", a_request.offset },
 			{ "nextOffset", next < matches ? json(next) : json(nullptr) }, { "rows", std::move(rows) }
 		};

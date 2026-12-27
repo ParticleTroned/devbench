@@ -22,6 +22,12 @@ namespace
 		return false;
 	}
 
+	void Submit(Frame& a_frame, std::uint32_t a_id, const Attempt& a_attempt)
+	{
+		if (a_frame.Begin(a_id))
+			a_frame.Record(a_id, a_attempt);
+	}
+
 	Attempt Sleeve()
 	{
 		Attempt e{};
@@ -61,24 +67,24 @@ TEST_CASE("skin partitions: only successful submissions in the same setup and sc
 	Frame frame(5);
 	frame.number = 91;
 	auto e = Sleeve();
-	frame.Record(4, e);
-	frame.Record(5, e);
+	Submit(frame, 4, e);
+	Submit(frame, 5, e);
 	e.submitted = true;
-	frame.Record(5, e);
-	frame.Record(5, e);
+	Submit(frame, 5, e);
+	Submit(frame, 5, e);
 	e.index = 2;
-	frame.Record(5, e);
+	Submit(frame, 5, e);
 	e.setup++;
-	frame.Record(5, e);
+	Submit(frame, 5, e);
 	e.pass = dvb::DrawStatsLogic::Pass::kSun;
 	e.cascade = 0;
-	frame.Record(5, e);
+	Submit(frame, 5, e);
 	e.cascade = 1;
-	frame.Record(5, e);
+	Submit(frame, 5, e);
 	e.geometry++;
-	frame.Record(5, e);
+	Submit(frame, 5, e);
 	e.skin++;
-	frame.Record(5, e);
+	Submit(frame, 5, e);
 	auto       request = Parse({ { "action", "read" }, { "id", 5 }, { "filter", "sLEEve" }, { "limit", 2 } });
 	const auto first = Reading(frame, request);
 	CHECK(first["attempted"] == 9);
@@ -112,22 +118,22 @@ TEST_CASE("skin partitions: stale, invalid, unscoped and overflowed data cannot 
 	auto  e = Sleeve();
 	e.submitted = true;
 	e.setup = 0;
-	frame.Record(2, e);
-	frame.Record(2, e);
+	Submit(frame, 2, e);
+	Submit(frame, 2, e);
 	e.index = e.count;
-	frame.Record(2, e);
-	auto       request = Parse({ { "action", "read" }, { "id", 2 } });
+	Submit(frame, 2, e);
+	auto request = Parse({ { "action", "read" }, { "id", 2 } });
+	for (std::size_t i = 0; i < kMaxAttempts; ++i)
+		Submit(frame, 2, Sleeve());
 	const auto result = Reading(frame, request);
 	CHECK(result["invalid"] == 1);
 	CHECK(result["incomplete"] == true);
 	CHECK(result["unattributed"] == 2);
 	CHECK(result["rows"][0]["repeated"].is_null());
 	CHECK(result["repeated"] == 0);
-	CHECK(result["nextOffset"].is_null());
-	for (std::size_t i = 0; i < kMaxAttempts; ++i)
-		frame.Record(2, Sleeve());
-	CHECK(frame.dropped == 2);
-	CHECK(frame.attempts.size() == kMaxAttempts);
+	CHECK(result["nextOffset"] == kPageSize);
+	CHECK(frame.dropped == 3);
+	CHECK(frame.attempts.size() == kMaxAttempts - 1);
 	request.id = 1;
 	bool stale = false;
 	try {
@@ -136,4 +142,41 @@ TEST_CASE("skin partitions: stale, invalid, unscoped and overflowed data cannot 
 		stale = error.code == 409;
 	}
 	CHECK(stale);
+}
+
+TEST_CASE("skin partitions: Present cannot publish a draw still inside the native call")
+{
+	Frame frame(7);
+	CHECK(!frame.Begin(6));
+	CHECK(frame.Begin(7));
+	frame.Record(6, Sleeve());
+	const auto reading = Reading(frame, Parse({ { "action", "read" }, { "id", 7 } }));
+	CHECK(reading["incomplete"] == true);
+	CHECK(reading["dropped"] == 1);
+	CHECK(reading["rows"].empty());
+
+	Frame next(8);
+	CHECK(next.Begin(8));
+	next.Record(7, Sleeve());
+	CHECK(next.inFlight == 1);
+	next.Record(8, Sleeve());
+	CHECK(next.attempts.size() == 1);
+	CHECK(next.inFlight == 0);
+}
+
+TEST_CASE("skin partitions: pagination and filters share one index without merging render targets")
+{
+	Frame frame(3);
+	auto  event = Sleeve();
+	event.submitted = true;
+	Submit(frame, 3, event);
+	++event.target;
+	Submit(frame, 3, event);
+	Submit(frame, 3, event);
+	const auto* index = frame.Results().data();
+	const auto  result = Reading(frame, Parse({ { "action", "read" }, { "id", 3 }, { "offset", 1 }, { "filter", "sleeve" } }));
+	CHECK(result["repeated"] == 1);
+	CHECK(result["rows"][0]["repeated"] == false);
+	CHECK(result["rows"][1]["repeated"] == true);
+	CHECK(frame.Results().data() == index);
 }

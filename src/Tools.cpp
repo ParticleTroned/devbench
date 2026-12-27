@@ -12,8 +12,6 @@
 #include "Capture.h"
 #include "ConsoleLogCapture.h"
 #include "DifficultyLogic.h"
-#include "DrawStats.h"
-#include "DrawStatsLogic.h"
 #include "EventBus.h"
 #include "FormLookup.h"
 #include "FormSearch.h"
@@ -40,7 +38,11 @@
 #include "SaveDelete.h"
 #include "ScenarioPolicy.h"
 #include "Server.h"
-#include "SkinPartitionCapture.h"
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
+#	include "DrawStats.h"
+#	include "DrawStatsLogic.h"
+#	include "SkinPartitionCapture.h"
+#endif
 #include "TimeScaleControl.h"
 #include "ToolExtensions.h"
 #include "ToolRegistry.h"
@@ -1521,20 +1523,19 @@ namespace dvb
 				const auto request = SkinPartitionLogic::Parse(a_args.at("skinPartitions"));
 				if (ToolExtensions::Find("inspect", "draws"))
 					throw ToolError(409, "Skin partitions unavailable while a renderer provides draws");
-				auto result = request.action == SkinPartitionLogic::Action::kRead ?
-				                  SkinPartitionCapture::Query(request) :
-				                  MainThread::RunAndWait([request]() {
-									  return request.action == SkinPartitionLogic::Action::kStart ?
-									             DrawStats::StartSkinPartitions() :
-									             SkinPartitionCapture::Query(request);
-								  });
+				json result;
+				if (request.action == SkinPartitionLogic::Action::kRead)
+					result = SkinPartitionCapture::Query(request);
+				else if (request.action == SkinPartitionLogic::Action::kStart)
+					result = MainThread::RunAndWait([] { return DrawStats::StartSkinPartitions(); });
+				else
+					result = MainThread::RunAndWait([request] { return SkinPartitionCapture::Query(request); });
 				result["pid"] = GetCurrentProcessId();
-				return json{ { "source", DrawStatsLogic::kOwnSource }, { "skinPartitions", std::move(result) } };
+				return DrawStatsLogic::WithSource({ { "skinPartitions", std::move(result) } }, DrawStatsLogic::kOwnSource);
 			}
 #endif
 
-			// The one inspect kind answered WITHOUT RunAndWait: it probes the main thread's
-			// responsiveness, so it must not depend on it (mirrors GET /api/health).
+			// Health must not depend on the main thread whose responsiveness it probes.
 			// lastLifecycle is REST-only — MCP clients get lifecycle via notifications.
 			if (kind == "health") {
 				json out{
@@ -2151,12 +2152,14 @@ namespace dvb
 			if (kind == "screenshots")
 				return Capture::ListScreenshots(a_args);
 
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 			if (kind == "draws") {
 				if (auto provider = ToolExtensions::Find("inspect", "draws"))
 					return DrawStatsLogic::WithSource(provider->handler(a_args, a_ctx), DrawStatsLogic::ProviderSource(provider->descriptor));
 				const bool doReset = BooleanArgument(a_args, "reset", false);
 				return MainThread::RunAndWait([doReset]() { return DrawStatsLogic::WithSource(DrawStats::Read(doReset), DrawStatsLogic::kOwnSource); });
 			}
+#endif
 
 			// 'extensions' lists consumer-registered inspect kinds (C-ABI RegisterToolExtension).
 			if (kind == "extensions") {
@@ -3328,6 +3331,8 @@ namespace dvb
 		{
 			ToolDescriptor inspect;
 			inspect.name = "inspect";
+			inspect.readOnly = true;
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 			inspect.description =
 				"Read live game/plugin state. Runs on the main thread and returns the value "
 				"synchronously (times out if the game is mid-load / not pumping tasks). kinds: "
@@ -3396,12 +3401,10 @@ namespace dvb
 				"devbench's hooks are installed by the first draws call; a renderer mod that registers inspect key 'draws' "
 				"(RegisterToolExtension) answers instead, and devbench's hooks are then never installed or pass every call "
 				"through. Every reply names its source: 'devbench', or the provider's descriptor 'source'. "
-#ifndef DEVBENCH_PERFORMANCE_PROFILE
 				"With DevBench's own draws, skinPartitions.action='start' arms one complete Present interval without resetting "
 				"draws. Pass its id to 'read' (optional shape substring filter, offset and limit) or 'cancel'. Completed rows "
 				"count DrawPartition calls and true returns. Repeats require the same geometry setup, mesh, partition and "
 				"render scope. Null setup means unattributed. Do not combine with reset. "
-#endif
 				"'registrants' → who has requested the C-ABI interface and what they registered "
 				"through it { consumers:[{name,atEpoch,atFrame}], registrations:[{kind,name,atEpoch,"
 				"atFrame,replaced}], capabilities:{capture,inspect,menu → [registered keys]} } — "
@@ -3415,7 +3418,6 @@ namespace dvb
 				"can add a custom kind via the C-ABI RegisterToolExtension (e.g. load-timing data); "
 				"'extensions' lists those registered kinds + descriptors, and kind=<registered> dispatches.";
 			inspect.description += RegisteredExtensionSummary("inspect", "kinds");
-			inspect.readOnly = true;
 			json kinds = json::array({ "state", "health", "vm", "scene", "mods", "player", "inventory", "quests", "effects", "refs", "lights", "nodes", "draws", "registrants", "screenshots", "extensions" });
 			for (const auto& k : ToolExtensions::Keys("inspect"))
 				if (std::find(kinds.begin(), kinds.end(), json(k)) == kinds.end())
@@ -3435,17 +3437,16 @@ namespace dvb
 									{ "reset", json{ { "type", "boolean" }, { "description", "draws: begin a new counting window after this reading" } } },
 								} },
 			};
-#ifndef DEVBENCH_PERFORMANCE_PROFILE
 			inspect.inputSchema["properties"]["skinPartitions"] = json{
 				{ "type", "object" }, { "additionalProperties", false },
 				{ "description", "draws only. Start a single-frame skin partition trace, read a page or cancel by id." },
 				{ "required", json::array({ "action" }) },
 				{ "properties", json{
 									{ "action", json{ { "enum", json::array({ "start", "read", "cancel" }) }, { "type", "string" } } },
-									{ "filter", json{ { "description", "read only. Case-insensitive shape substring, up to 128 UTF-8 bytes." }, { "maxLength", 128 }, { "type", "string" } } },
+									{ "filter", json{ { "description", "read only. Case-insensitive shape substring, up to 128 UTF-8 bytes." }, { "maxLength", SkinPartitionLogic::kMaxName }, { "type", "string" } } },
 									{ "id", json{ { "description", "Required for read and cancel. Use the id from start." }, { "maximum", 4294967295 }, { "minimum", 1 }, { "type", "integer" } } },
-									{ "limit", json{ { "description", "read only. Maximum rows, default 100." }, { "maximum", 256 }, { "minimum", 1 }, { "type", "integer" } } },
-									{ "offset", json{ { "description", "read only. Start at nextOffset from the preceding page." }, { "maximum", 8192 }, { "minimum", 0 }, { "type", "integer" } } },
+									{ "limit", json{ { "description", "read only. Maximum rows, default 100." }, { "maximum", SkinPartitionLogic::kMaxPage }, { "minimum", 1 }, { "type", "integer" } } },
+									{ "offset", json{ { "description", "read only. Start at nextOffset from the preceding page." }, { "maximum", SkinPartitionLogic::kMaxAttempts }, { "minimum", 0 }, { "type", "integer" } } },
 								} }
 			};
 #endif
@@ -3903,8 +3904,10 @@ namespace dvb
 			std::string base = a_baseTool;
 			std::transform(base.begin(), base.end(), base.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 			if (base == "inspect") {
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 				if (ToolExtensions::Find("inspect", "draws"))
 					DrawStats::StandDown();
+#endif
 				reg->Register(BuildInspectDescriptor(), &InspectHandler);
 			} else if (base == "menu")
 				reg->Register(BuildMenuDescriptor(), &MenuHandler);

@@ -711,9 +711,12 @@ Library ID 69758) and forwards every call. It counts attempts, true
 returns (`submitted`) and false returns (`skipped`). A repeat is a second
 or later success for the same partition in the same geometry setup and
 render scope. Missing setup attribution gives a null `repeated` value.
-These counts do not measure D3D11 draw calls or prove redundant work.
+Calls that bypass the virtual entry are invisible. These counts do not
+measure D3D11 draw calls or prove redundant work.
 Capture adds CPU overhead. The usual draws hooks stay armed after the
-temporary observer is removed. A renderer-provided `draws` returns 409.
+temporary observer is removed. A renderer-provided `draws` returns 409
+for this request. The production performance profile compiles out both
+the draw observer and the skin partition capture.
 
 Compare the saved pages offline with the exact deployed mesh, for example
 
@@ -721,14 +724,17 @@ Compare the saved pages offline with the exact deployed mesh, for example
 python scripts/compare_skin_partitions.py armor.nif page1.json page2.json
 ```
 
-The script reads Skyrim SE/AE/VR NIFs (stream 100) and reports the
-original slot count including empty slots, the runtime count and delta,
-and successful indices per mesh and setup. Mesh numbers are local to the
-capture. Matching uses exact, unique shape names and cannot verify the
-source file or actor. Unmatched and truncated names are skipped. The
-script rejects ambiguous matches, mixed or missing pages and incomplete
-captures (over 8,192 records, invalid records or unscoped matches).
-The game receives no file paths.
+The script reads Skyrim SE/AE/VR NIFs (stream 100). For each mesh and
+setup, `partitionDelta` compares the runtime count with all original
+slots. `submittedDelta` subtracts the number of original nonempty slots
+from successful returns, including repeats. Visibility and LOD can
+affect that difference. Check `submittedIndices` and `repeated` with it.
+Mesh numbers are local to the capture. The script matches exact,
+unique shape names. It cannot verify the source file or actor.
+It skips unmatched and truncated names and rejects ambiguous
+matches, mixed or missing pages and incomplete
+captures (over 8,192 attempts, invalid records, calls still in flight
+at Present or unscoped matches). The game receives no file paths.
 
 ```cpp
 dvb->RegisterToolExtension("inspect", "draws",

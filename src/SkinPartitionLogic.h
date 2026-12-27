@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -61,10 +62,27 @@ namespace dvb::SkinPartitionLogic
 		std::uint64_t        number{};
 		std::uint64_t        dropped{};
 		std::uint64_t        invalid{};
+		std::size_t          inFlight{};
 		std::vector<Attempt> attempts;
 
+		/// Reserve capacity before collecting any draw metadata. Caller serializes writers.
+		bool Begin(std::uint32_t a_id) noexcept;
 		/// Discard callbacks from previous captures, even after rapid cancellation and rearming.
 		void Record(std::uint32_t a_id, const Attempt& a_event) noexcept;
+
+		struct Result
+		{
+			std::size_t mesh;
+			std::string name;
+			bool        repeated;
+		};
+
+		/// Build the index once on the first reader, after the frame is sealed.
+		const std::vector<Result>& Results() const;
+
+	private:
+		mutable std::once_flag      indexed;
+		mutable std::vector<Result> results;
 	};
 
 	/// Fold submissions before paging so a repeat remains visible across page boundaries.

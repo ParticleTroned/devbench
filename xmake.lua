@@ -151,7 +151,12 @@ add_rules("commonlibsse-ng.plugin", {
 -- sources
 add_files("src/**.cpp")
 if has_config("performance_profile") then
-    remove_files("src/SkinPartitionCapture.cpp", "src/SkinPartitionLogic.cpp")
+    remove_files(
+        "src/DrawStats.cpp",
+        "src/DrawStatsLogic.cpp",
+        "src/SkinPartitionCapture.cpp",
+        "src/SkinPartitionLogic.cpp"
+    )
 end
 -- RecordingsMenu.cpp is SMF/cimgui and PCH-free — it belongs only to devbench-UI. The glob above
 -- would otherwise also compile it here with the real-imgui PCH, which conflicts.

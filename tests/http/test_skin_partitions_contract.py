@@ -20,7 +20,8 @@ def nif(stream=100, partition=2):
     blocks = [
         struct.pack("<III", 0, 1, 0xFFFFFFFF) + bytes(80) + struct.pack("<I", 1),
         struct.pack("<II", 0, partition),
-        struct.pack("<IIIQ", 2, 16, 16, 0) + bytes(16 + 2 * 24),
+        struct.pack("<IIIQ", 2, 48, 16, 0) + bytes(48)
+        + struct.pack("<5H", 3, 1, 1, 0, 4) + bytes(2 + 14 + 6) + bytes(24),
     ]
     return (
         b"Gamebryo File Format, Version 20.2.0.7\n"
@@ -82,6 +83,9 @@ def test_comparison_across_pages(tmp_path, monkeypatch, capsys):
     assert (first["nifPartitions"], first["runtimePartitions"], first["partitionDelta"]) == (2, 3, 1)
     assert (first["attempted"], first["submitted"], first["repeated"]) == (4, 3, 1)
     assert first["submittedIndices"] == [0, 1]
+    assert first["nifNonemptyPartitions"] == 1
+    assert first["submittedDelta"] == 2
+    assert first["skipped"] == 1
     assert second["repeated"] == clone["repeated"] == 0
 
 
@@ -93,13 +97,13 @@ def test_bad_nif(data):
 
 @pytest.mark.parametrize("field, value", [
     ("incomplete", True), ("state", "capturing"), ("frame", 99), ("pid", 9),
-    ("offset", 0), ("nextOffset", 2), ("filter", ""), ("id", 1), ("rows", []),
+    ("offset", 0), ("nextOffset", 2), ("filter", ""), ("id", 1), ("rows", []), ("frame", 0), ("attempted", True),
 ])
 def test_bad_page(field, value):
     pages = [page(0, [row()], 2), page(1, [row()], 2)]
     pages[1]["skinPartitions"][field] = value
     with pytest.raises(ValueError):
-        compare.compare({"Sleeve": [2]}, pages)
+        compare.compare({"Sleeve": [(2, 1)]}, pages)
 
 
 @pytest.mark.parametrize("values", [
@@ -108,11 +112,20 @@ def test_bad_page(field, value):
 ])
 def test_uncertain_match(values):
     with pytest.raises(ValueError):
-        compare.compare({"Sleeve": [2]}, [page(0, [row(**values)], 1)])
+        compare.compare({"Sleeve": [(2, 1)]}, [page(0, [row(**values)], 1)])
 
 
 def test_missing_page_and_ambiguous_names():
     with pytest.raises(ValueError, match="missing"):
-        compare.compare({"Sleeve": [2]}, [page(0, [row()], 2)])
+        compare.compare({"Sleeve": [(2, 1)]}, [page(0, [row()], 2)])
     with pytest.raises(ValueError, match="ambiguous"):
-        compare.compare({"Sleeve": [2, 3]}, [page(0, [row()], 1)])
+        compare.compare({"Sleeve": [(2, 1), (3, 2)]}, [page(0, [row()], 1)])
+
+
+def test_partition_table_requires_complete_records():
+    table = struct.pack("<IIIQ", 1, 0, 0, 0) + bytes(24)
+    assert compare.partition_counts(table) == (1, 0)
+    with pytest.raises(ValueError):
+        compare.partition_counts(table + b"x")
+    with pytest.raises(ValueError):
+        compare.partition_counts(table[:20] + struct.pack("<HH", 3, 1) + bytes(20))

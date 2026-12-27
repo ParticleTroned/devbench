@@ -41,7 +41,6 @@ namespace dvb::SkinPartitionCapture
 		// A completed frame is immutable. No lock is held through a native draw or JSON conversion.
 		std::mutex             g_mutex;
 		std::uint32_t          g_nextId{};
-		std::uint32_t          g_inFlight{};
 		std::shared_ptr<Frame> g_frame;
 		const char*            g_failure = nullptr;
 		bool                   g_stoodDown = false;
@@ -53,11 +52,13 @@ namespace dvb::SkinPartitionCapture
 			if (!id)
 				return draw(a_skin, a_context, a_index);
 
+			bool observe;
 			{
 				std::scoped_lock lock{ g_mutex };
-				if (recording.load(std::memory_order_relaxed) == id)
-					++g_inFlight;
+				observe = recording.load(std::memory_order_relaxed) == id && g_frame->Begin(id);
 			}
+			if (!observe)
+				return draw(a_skin, a_context, a_index);
 
 			Attempt     event{};
 			const auto* geometry = a_context ? a_context->geometry : nullptr;
@@ -87,10 +88,8 @@ namespace dvb::SkinPartitionCapture
 
 			event.submitted = draw(a_skin, a_context, a_index);
 			std::scoped_lock lock{ g_mutex };
-			if (g_frame && recording.load(std::memory_order_relaxed) == id) {
-				--g_inFlight;
+			if (recording.load(std::memory_order_relaxed) == id)
 				g_frame->Record(id, event);
-			}
 			return event.submitted;
 		}
 
@@ -103,7 +102,8 @@ namespace dvb::SkinPartitionCapture
 			const auto was = InterlockedCompareExchangePointer(g_slot, a_next, a_expected);
 			DWORD      ignored{};
 			if (!VirtualProtect(g_slot, sizeof(void*), old, &ignored)) {
-				if (was == a_expected)
+				// Roll back failed installation only. A successful removal must stay removed.
+				if (was == a_expected && a_next == reinterpret_cast<void*>(&DrawPartition))
 					InterlockedCompareExchangePointer(g_slot, a_expected, a_next);
 				logs::error("devbench: failed to restore skin partition vtable protection");
 				return false;
@@ -138,13 +138,21 @@ namespace dvb::SkinPartitionCapture
 		void Finish(const char* a_failure)
 		{
 			recording.store(0, std::memory_order_release);
-			// A draw straddling Present cannot safely be assigned a result in this frame.
-			g_frame->dropped += g_inFlight;
-			g_inFlight = 0;
 			pending.store(false, std::memory_order_release);
 			g_failure = a_failure;
-			if (!Exchange(reinterpret_cast<void*>(&DrawPartition), reinterpret_cast<void*>(g_original.load())))
+			if (!Owned() || !Exchange(reinterpret_cast<void*>(&DrawPartition), reinterpret_cast<void*>(g_original.load())))
 				g_failure = "DrawPartition was replaced or could not be restored";
+		}
+
+		// A replaced Present may never call us again. Readers also check for loss of ownership.
+		bool Active()
+		{
+			if (!pending.load())
+				return false;
+			if (Owned() && ScopeHooksIntact())
+				return true;
+			Finish("A draw hook was replaced during capture");
+			return false;
 		}
 	}
 
@@ -163,7 +171,7 @@ namespace dvb::SkinPartitionCapture
 		std::scoped_lock lock{ g_mutex };
 		if (g_stoodDown)
 			throw ToolError(409, "A renderer provides draws");
-		if (pending.load())
+		if (Active())
 			throw ToolError(409, "Skin partition capture already active", { { "id", g_frame->id } });
 		if (g_nextId == UINT32_MAX)
 			throw ToolError(409, "Skin partition capture ids exhausted");
@@ -179,9 +187,9 @@ namespace dvb::SkinPartitionCapture
 	void Present(std::uint64_t a_frame)
 	{
 		std::scoped_lock lock{ g_mutex };
-		if (!pending.load())
+		if (!Active())
 			return;
-		if (!Owned() || recording.load()) {
+		if (recording.load()) {
 			Finish(nullptr);
 			return;
 		}
@@ -205,16 +213,17 @@ namespace dvb::SkinPartitionCapture
 			std::scoped_lock lock{ g_mutex };
 			if (!g_frame || g_frame->id != a_request.id)
 				throw ToolError(409, "Unknown or stale skin partition capture id");
-			if (a_request.action == Action::kCancel && pending.load())
+			if (Active()) {
+				if (a_request.action == Action::kRead)
+					return { { "id", a_request.id }, { "state", recording.load() ? "capturing" : "armed" } };
 				Finish(nullptr);
+			}
 			if (g_failure)
 				throw ToolError(409, g_failure);
 			if (a_request.action == Action::kCancel) {
 				g_frame.reset();
 				return { { "id", a_request.id }, { "state", "cancelled" } };
 			}
-			if (pending.load())
-				return { { "id", a_request.id }, { "state", recording.load() ? "capturing" : "armed" } };
 			frame = g_frame;
 		}
 		return Reading(*frame, a_request);
