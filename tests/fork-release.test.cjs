@@ -91,12 +91,11 @@ test("fork releases tag source commits without version commits", () => {
     fork.repositoryUrl,
     "https://github.com/ParticleTroned/devbench.git",
   );
-  const upstreamVersions = [
-    "xmake.lua",
-    "CMakeLists.txt",
-    "vcpkg.json",
-  ];
-  assert.deepEqual(pluginOptions(upstream, "@semantic-release/git").assets, upstreamVersions);
+  const upstreamVersions = ["xmake.lua", "CMakeLists.txt", "vcpkg.json"];
+  assert.deepEqual(
+    pluginOptions(upstream, "@semantic-release/git").assets,
+    upstreamVersions,
+  );
   const forkPlugins = fork.plugins.map((plugin) =>
     Array.isArray(plugin) ? plugin[0] : plugin,
   );
@@ -109,9 +108,19 @@ test("fork releases tag source commits without version commits", () => {
     "@google/semantic-release-replace-plugin",
   ).replacements.flatMap((replacement) => replacement.files);
   assert.deepEqual(upstreamFiles, upstreamVersions);
-  const { "version-string": version } = JSON.parse(readFileSync(join(repositoryRoot, "vcpkg.json"), "utf8"));
-  assert.ok(readFileSync(join(repositoryRoot, "xmake.lua"), "utf8").includes(`local version = "${version}"`));
-  assert.ok(readFileSync(join(repositoryRoot, "CMakeLists.txt"), "utf8").includes(`set(VERSION ${version})`));
+  const { "version-string": version } = JSON.parse(
+    readFileSync(join(repositoryRoot, "vcpkg.json"), "utf8"),
+  );
+  assert.ok(
+    readFileSync(join(repositoryRoot, "xmake.lua"), "utf8").includes(
+      `local version = "${version}"`,
+    ),
+  );
+  assert.ok(
+    readFileSync(join(repositoryRoot, "CMakeLists.txt"), "utf8").includes(
+      `set(VERSION ${version})`,
+    ),
+  );
 });
 
 test("release builds fetch tags and use the new tag as their ref", () => {
@@ -120,7 +129,10 @@ test("release builds fetch tags and use the new tag as their ref", () => {
     "utf8",
   );
   for (const name of ["_build.yaml", "_build-fallout.yaml"]) {
-    const build = readFileSync(join(repositoryRoot, ".github/workflows", name), "utf8");
+    const build = readFileSync(
+      join(repositoryRoot, ".github/workflows", name),
+      "utf8",
+    );
     assert.match(build, /fetch-depth: 0/);
     const job = releaseWorkflow.split(`uses: ./.github/workflows/${name}`)[1];
     assert.ok(job, `Missing release build for ${name}`);

@@ -2,9 +2,9 @@
 #include "ActorIdle.h"
 #include "AnimEvents.h"
 #include "BackgroundRun.h"
-#include "core/BuildProfile.h"
 #include "CameraOrbit.h"
 #include "PerformanceTools.h"
+#include "core/BuildProfile.h"
 #include <RE/T/ThirdPersonState.h>
 
 #include "AssetInfo.h"
@@ -688,7 +688,7 @@ namespace dvb
 				if (saves.empty())
 					throw ToolError(404, std::format("no .ess saves in {}", saveDir.string()));
 				const std::string name = saves.front().name;
-				json pluginCheck;
+				json              pluginCheck;
 				if constexpr (!PerformanceProfile) {
 					pluginCheck = SavePluginCheck::BeforeLoad(a_args, saveDir, name, ".ess");
 					Recording::NoteLoadEntry(name);

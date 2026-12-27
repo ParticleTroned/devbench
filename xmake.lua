@@ -283,7 +283,13 @@ set_languages("c++23")
 add_deps("cpp-mcp")
 add_packages("nlohmann_json")
 add_includedirs("src", "tests")
-add_files("tests/test_main.cpp", "tests/mcp_http/*.cpp", "src/core/McpAdapter.cpp", "src/core/ToolRegistry.cpp", "src/core/Log.cpp")
+add_files(
+    "tests/test_main.cpp",
+    "tests/mcp_http/*.cpp",
+    "src/core/McpAdapter.cpp",
+    "src/core/ToolRegistry.cpp",
+    "src/core/Log.cpp"
+)
 set_pcxxheader("tests/pch.h")
 add_defines("_WINSOCKAPI_")
 add_cxflags("/utf-8", "/EHsc", { force = true })

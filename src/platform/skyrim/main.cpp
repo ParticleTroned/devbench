@@ -1,7 +1,6 @@
 #include "ActorIdle.h"
 #include "Autorun.h"
 #include "BackgroundRun.h"
-#include "core/BuildProfile.h"
 #include "CameraOrbit.h"
 #include "Capture.h"
 #include "ConsoleHook.h"
@@ -19,6 +18,7 @@
 #include "Tools.h"
 #include "VanityCamera.h"
 #include "Version.h"
+#include "core/BuildProfile.h"
 #include "core/Config.h"
 #include "core/GameState.h"
 #include "core/GameText.h"
@@ -130,14 +130,14 @@ namespace
 					dvb::Capture::SetDefaults(cfg);
 					dvb::ArmAutoRun(g_server->Tools(), cfg.autoRunPath, cfg.autoRunRestoreScene);
 					dvb::HostApi::Init(g_server->Tools(), g_server->Events(), DEVBENCH_BUILD_NUMBER, {
-																									 .set = +[](float scale, std::uint32_t leaseMs, const char* owner) {
-																										 const auto validation = dvb::TimeScaleControl::Validate(scale, false, false);
-																										 return validation.accepted && dvb::TimeScaleControl::Set(validation.value,
-																																		   static_cast<std::int64_t>(leaseMs), owner && *owner ? owner : "api:anonymous", false)
-																										                                   .ok;
-																									 },
-																									 .get = &dvb::TimeScaleControl::Effective,
-																								 });
+																										 .set = +[](float scale, std::uint32_t leaseMs, const char* owner) {
+																											 const auto validation = dvb::TimeScaleControl::Validate(scale, false, false);
+																											 return validation.accepted && dvb::TimeScaleControl::Set(validation.value,
+																																			   static_cast<std::int64_t>(leaseMs), owner && *owner ? owner : "api:anonymous", false)
+																											                                   .ok;
+																										 },
+																										 .get = &dvb::TimeScaleControl::Effective,
+																									 });
 				}
 				// Never let a throw here escape into SKSE's kPostLoad dispatch: that aborts the
 				// remaining listeners, silently leaving every later-loaded plugin without its
