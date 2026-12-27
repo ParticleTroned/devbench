@@ -13,6 +13,11 @@ namespace dvb::DrawStats
 	/// began; `a_reset` begins a new window after this reading.
 	json Read(bool a_reset);
 
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
+	/// Arm a single Present-to-Present window without changing an existing draw statistics window.
+	json StartSkinPartitions();
+#endif
+
 	/// A provider answers `inspect kind=draws` from now on: the hooks are never installed, and hooks already installed
 	/// pass every call straight through (a vtable slot is never restored - another mod may have hooked over it).
 	/// Thread-safe; Read is never called after it.

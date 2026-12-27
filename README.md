@@ -714,6 +714,59 @@ mod; devbench then answers `kind=draws` with your handler's object (any `reset` 
 its own draw hooks (hooks a client already armed pass every call straight through from then on). devbench sets `"source"` on every draws reply — `"devbench"` for its own hooks, else your
 descriptor's `source` — so a reader knows whose numbers they are.
 
+**Compare skin partitions with an armor NIF.** In the full profile, when
+DevBench provides `draws`, use these `inspect` arguments to arm one frame
+and then read it. Replace `1` with the returned capture `id`.
+
+```json
+{ "kind": "draws", "skinPartitions": { "action": "start" } }
+```
+
+```json
+{
+  "kind": "draws",
+  "skinPartitions": { "action": "read", "id": 1, "filter": "Sleeve" }
+}
+```
+
+The first Present starts recording and the next ends it. Read again if
+`skinPartitions.state` is `armed` or `capturing`. Save each `complete`
+result object (including `source`), passing `nextOffset` as `offset` with
+the same optional case-insensitive shape filter until it is null. Each
+page defaults to 100 rows and accepts a `limit` up to 256. Use
+`{"action":"cancel","id":1}` inside `skinPartitions` to stop or discard a
+capture. A new start replaces the previous completed frame. Omit `reset`.
+
+The temporary observer tracks `NiSkinPartition::DrawPartition` (SE Address
+Library ID 69758) and forwards every call. It counts attempts, true
+returns (`submitted`) and false returns (`skipped`). A repeat is a second
+or later success for the same partition in the same geometry setup and
+render scope. Missing setup attribution gives a null `repeated` value.
+Calls that bypass the virtual entry are invisible. These counts do not
+measure D3D11 draw calls or prove redundant work.
+Capture adds CPU overhead. The usual draws hooks stay armed after the
+temporary observer is removed. A renderer-provided `draws` returns 409
+for this request. The production performance profile compiles out both
+the draw observer and the skin partition capture.
+
+Compare the saved pages offline with the exact deployed mesh, for example
+
+```sh
+python scripts/compare_skin_partitions.py armor.nif page1.json page2.json
+```
+
+The script reads Skyrim SE/AE/VR NIFs (stream 100). For each mesh and
+setup, `partitionDelta` compares the runtime count with all original
+slots. `submittedDelta` subtracts the number of original nonempty slots
+from successful returns, including repeats. Visibility and LOD can
+affect that difference. Check `submittedIndices` and `repeated` with it.
+Mesh numbers are local to the capture. The script matches exact,
+unique shape names. It cannot verify the source file or actor.
+It skips unmatched and truncated names and rejects ambiguous
+matches, mixed or missing pages and incomplete
+captures (over 8,192 attempts, invalid records, calls still in flight
+at Present or unscoped matches). The game receives no file paths.
+
 ```cpp
 dvb->RegisterToolExtension("inspect", "draws",
                            R"({"description":"draw counts from the renderer","source":"Your Renderer 1.2"})", &DrawsHandler, ctx);

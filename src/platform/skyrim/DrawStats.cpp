@@ -1,5 +1,7 @@
 #include "DrawStats.h"
+#include "SkinPartitionCapture.h"
 #include "core/DrawStatsLogic.h"
+#include "core/ToolRegistry.h"
 
 #include <d3d11.h>
 #include <dxgi.h>
@@ -339,6 +341,10 @@ namespace dvb::DrawStats
 			{
 				if (StoodDown())
 					return func(a_shader, a_pass, a_flags);
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
+				if (const auto id = SkinPartitionCapture::recording.load(std::memory_order_acquire))
+					SkinPartitionCapture::SetupGeometry(id, a_shader, a_pass, S);
+#endif
 				g_live.objects[Idx(t_pass)][S].fetch_add(1, std::memory_order_relaxed);
 				if (t_pass == Pass::kSun && t_cascade >= 0 && t_cascade < static_cast<int>(kMaxCascades))
 					g_live.cascadeObjects[static_cast<std::size_t>(t_cascade)].fetch_add(1, std::memory_order_relaxed);
@@ -461,7 +467,11 @@ namespace dvb::DrawStats
 			if (g_lastPresent)
 				g_live.frameTicks.fetch_add(static_cast<std::uint64_t>(now - g_lastPresent), std::memory_order_relaxed);
 			g_lastPresent = now;
-			g_live.frames.fetch_add(1, std::memory_order_relaxed);
+			const auto frame = g_live.frames.fetch_add(1, std::memory_order_relaxed) + 1;
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
+			if (SkinPartitionCapture::pending.load(std::memory_order_acquire))
+				SkinPartitionCapture::Present(frame);
+#endif
 			const HRESULT hr = g_present(a_swap, a_sync, a_flags);
 			t_target = -1;
 			g_viewTarget.clear();
@@ -549,7 +559,22 @@ namespace dvb::DrawStats
 	void StandDown()
 	{
 		g_stoodDown.store(true, std::memory_order_relaxed);
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
+		SkinPartitionCapture::StandDown();
+#endif
 	}
+
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
+	json StartSkinPartitions()
+	{
+		Arm();
+		if (StoodDown() || !g_d3dHooked)
+			throw ToolError(409, "Skin partitions require DevBench's own D3D11 draw observer");
+		if (!SkinPartitionCapture::ScopeHooksIntact())
+			throw ToolError(409, "A DevBench draw hook was replaced");
+		return SkinPartitionCapture::Start();
+	}
+#endif
 
 	json Read(bool a_reset)
 	{
@@ -568,3 +593,20 @@ namespace dvb::DrawStats
 		return out;
 	}
 }
+
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
+namespace dvb::SkinPartitionCapture
+{
+	bool ScopeHooksIntact()
+	{
+		// Arm publishes the fixed list before a capture can start.
+		return std::ranges::all_of(DrawStats::g_slots, [](const auto& slot) { return *slot.at == slot.ours; });
+	}
+
+	Scope CurrentScope()
+	{
+		using namespace DrawStats;
+		return { t_pass, t_cascade, t_pass == DrawStatsLogic::Pass::kMain ? t_target : -1 };
+	}
+}
+#endif
