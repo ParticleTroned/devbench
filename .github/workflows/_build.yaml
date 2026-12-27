@@ -101,6 +101,12 @@ jobs:
           Copy-Item "$out/devbench.dll" staging/
           Copy-Item "$out/devbench.pdb" staging/
 
+      # Stage the full plugin first because both profiles use the same output path.
+      - name: Check the restricted CSX build
+        run: |
+          xmake config --mode=releasedbg --performance_profile=y --yes
+          xmake build --yes devbench
+
       - name: Upload binaries
         uses: actions/upload-artifact@v7
         with:
