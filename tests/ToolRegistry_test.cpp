@@ -1,11 +1,11 @@
-#include "MainThread.h"
+#include "core/MainThread.h"
 // Host-independent coverage for ToolRegistry: registration, dispatch, and the
 // exception->ToolResult folding that the adapters rely on (no exception is ever
 // allowed to cross the adapter boundary).
 
 #include "test_framework.h"
 
-#include "ToolRegistry.h"
+#include "core/ToolRegistry.h"
 
 using dvb::CoerceArgs;
 using dvb::json;

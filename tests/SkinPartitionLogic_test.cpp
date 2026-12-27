@@ -1,7 +1,7 @@
 #include "test_framework.h"
 
 #include "SkinPartitionLogic.h"
-#include "ToolRegistry.h"
+#include "core/ToolRegistry.h"
 
 #include <algorithm>
 #include <limits>

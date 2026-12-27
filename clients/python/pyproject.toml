@@ -1,0 +1,41 @@
+# The devbench Python client: distribution devbench-client, import package devbench. The version comes from the
+# fork's release tag (setuptools-scm).
+
+[build-system]
+requires = ["setuptools>=77", "setuptools-scm>=9"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "devbench-client"
+dynamic = ["version"]
+description = "Python client for devbench's REST port, and a pytest plugin for in-game end-to-end tests."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+# The client never imports pytest; the opt-in plugin (devbench.testing) does.
+dependencies = ["pytest>=8.1"]
+
+[tool.setuptools.package-data]
+devbench = ["py.typed"]
+
+[tool.setuptools_scm]
+root = "../.."
+# A checkout without tags (a shallow clone, a source zip) still installs.
+fallback_version = "0.0.0"
+
+[tool.setuptools_scm.scm.git]
+# Follow fork release history even when an upstream tag is closer through a merge.
+describe_command = "git describe --dirty --tags --long --first-parent --match pt-v[0-9]*"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+# pre-commit runs ruff on clients/python/ only.
+[tool.ruff]
+line-length = 120
+# Lowest Python the package supports; keep in step with requires-python.
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
