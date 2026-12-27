@@ -104,8 +104,7 @@ namespace dvb
 		});
 	}
 
-	void RegisterPerformanceTools(ToolRegistry& registry, ToolDescriptor game, ToolHandler gameHandler,
-		ToolDescriptor inspect, ToolHandler inspectHandler)
+	void RegisterPerformanceTools(ToolRegistry& registry, ToolDescriptor game, ToolHandler gameHandler, ToolHandler inspectHandler)
 	{
 		game.description = "Performance profile: list saves, load a named save or loadLast. Loads are asynchronous; inspect state and scene for completion. Loads reject active measurements, profiler captures and screenshot work. A main-thread timeout includes details.taskStarted, details.outcome and details.retrySafe; never retry a load when taskStarted is true because it can still complete. Other game actions are unavailable.";
 		auto& gameSchema = game.inputSchema;
@@ -126,6 +125,9 @@ namespace dvb
 				throw ToolError(400, "name applies only to load");
 			return gameHandler(args, context);
 		});
+		ToolDescriptor inspect;
+		inspect.name = "inspect";
+		inspect.readOnly = true;
 		inspect.description = "On-demand state, scene, health and registrants for the minimal performance profile. Only SKSE load lifecycle messages are forwarded; no game event sinks or periodic sampling are installed.";
 		inspect.inputSchema = { { "type", "object" }, { "additionalProperties", false }, { "properties", { { "kind", { { "type", "string" }, { "enum", { "state", "scene", "health", "registrants" } } } } } } };
 		RegisterRestricted(registry, std::move(inspect), [inspectHandler](const json& args, const ToolContext& context) {

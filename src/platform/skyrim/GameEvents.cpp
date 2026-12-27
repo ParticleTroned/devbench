@@ -18,6 +18,7 @@ namespace dvb
 	{
 		EventBus* g_bus = nullptr;
 
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 		std::mutex                      g_menuMutex;
 		std::unordered_set<std::string> g_openMenus;  // live set, updated from the sink
 
@@ -113,17 +114,18 @@ namespace dvb
 		// starves the SKSE task queue — observed live as devbench's main-thread reads (record
 		// start, inspect) timing out in a populated cell. A "scene.activate" / faithful door
 		// replay, if ever wanted, needs a lower-frequency or off-main-thread approach, not this.
+#endif
 	}
 
-	void InstallGameEvents(EventBus& a_bus, bool a_observeGameEvents)
+	void InstallGameEvents(EventBus& a_bus)
 	{
 		g_bus = &a_bus;
-		if (!a_observeGameEvents)
-			return;
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 		if (auto* ui = RE::UI::GetSingleton())
 			ui->AddEventSink<RE::MenuOpenCloseEvent>(&g_menuSink);
 		if (auto* holder = RE::ScriptEventSourceHolder::GetSingleton())
 			holder->AddEventSink<RE::TESCellFullyLoadedEvent>(&g_cellSink);
+#endif
 	}
 
 	void OnSKSEMessage(std::uint32_t a_type)
@@ -158,9 +160,11 @@ namespace dvb
 			Recording::NoteLifecycleEvent(event);
 	}
 
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 	std::vector<std::string> GetOpenMenus()
 	{
 		std::lock_guard<std::mutex> lock(g_menuMutex);
 		return { g_openMenus.begin(), g_openMenus.end() };
 	}
+#endif
 }

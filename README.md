@@ -62,12 +62,13 @@ This profile exposes only `game` (list/load/loadLast), `inspect`
 (state/scene/health/registrants), `ping`, `mcp_bridge_setup`,
 `communityshaders.profiler_api`, `communityshaders.performance_tuning` and
 `communityshaders.screenshot`. It reuses the existing REST/MCP transports and
-save loader. It does not initialize the watchdog, recording/replay, autorun,
-console hooks, input hooks, camera/idle automation, modal dismissal,
-background-running overrides, menu/cell event sinks, in-game menus or external
-plugin tool registration. SKSE lifecycle messages remain available for load
-completion. The transport still has listener/event delivery threads; there
-is no per-frame polling or observer installed by this profile.
+save loader. The build excludes draw observers, the watchdog, recording
+and replay, autorun, console and input hooks, camera and idle automation,
+modal dismissal, in-game menus and external plugin registration. Menu and
+cell event sinks are compiled out. Background execution settings are
+read-only. SKSE lifecycle messages still report load completion. Transport
+threads handle connections and events without installing per-frame
+polling or observers.
 
 Use production CSX with `csx.performance` 1.0 or 1.1, `csx.profiler` 1.3 and
 `csx.screenshot` 1.0 public APIs. Instrumentation flags must be zero: the

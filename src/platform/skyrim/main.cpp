@@ -42,7 +42,9 @@ namespace
 	// Process-lifetime: DLL detach runs after Windows terminates the server's workers,
 	// so destroying it there would wait for threads that can no longer finish.
 	dvb::Server* g_server = nullptr;
-	dvb::Config  g_config;  // captured at kPostLoad; used at kInputLoaded
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
+	dvb::Config g_config;  // captured at kPostLoad; used at kInputLoaded
+#endif
 
 	void InitLogging()
 	{
@@ -71,6 +73,7 @@ namespace
 		spdlog::flush_on(resolved);
 	}
 
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 	// Listener for messages from ANY plugin (registered with a nullptr sender). The
 	// default OnMessage listener only receives SKSE-sender messages, so a consumer mod's
 	// interface request would never reach us without this. Only acts on the request.
@@ -81,19 +84,22 @@ namespace
 		if (a_msg)
 			dvb::HostApi::OnInterfaceRequest(a_msg->type, a_msg->data, a_msg->sender);
 	}
+#endif
 
 	void OnMessage(SKSE::MessagingInterface::Message* a_msg)
 	{
 		if (!a_msg)
 			return;
-		if (!dvb::PerformanceProfile && (a_msg->type == SKSE::MessagingInterface::kPreLoadGame || a_msg->type == SKSE::MessagingInterface::kNewGame))
-			dvb::CameraOrbit::EndSession();  // an orbit never carries into another game
-		if (!dvb::PerformanceProfile && (a_msg->type == SKSE::MessagingInterface::kPreLoadGame || a_msg->type == SKSE::MessagingInterface::kNewGame))
-			dvb::ActorIdle::EndSession();  // nor does an idle loop
-		if (!dvb::PerformanceProfile && a_msg->type == SKSE::MessagingInterface::kPreLoadGame)
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
+		if (a_msg->type == SKSE::MessagingInterface::kPreLoadGame || a_msg->type == SKSE::MessagingInterface::kNewGame) {
+			dvb::CameraOrbit::EndSession();
+			dvb::ActorIdle::EndSession();
+		}
+		if (a_msg->type == SKSE::MessagingInterface::kPreLoadGame)
 			dvb::FreeCamera::BeginLoad();
-		else if (!dvb::PerformanceProfile && (a_msg->type == SKSE::MessagingInterface::kNewGame || a_msg->type == SKSE::MessagingInterface::kPostLoadGame))
+		else if (a_msg->type == SKSE::MessagingInterface::kNewGame || a_msg->type == SKSE::MessagingInterface::kPostLoadGame)
 			dvb::FreeCamera::EndLoad();
+#endif
 		// Init at kPostLoad, not kDataLoaded: SKSE runs ALL plugins' kPostLoad before any
 		// kDataLoaded, so the cross-plugin interface is ready when consumer mods request it
 		// at their kDataLoaded (otherwise plugin order can make us answer too late — a
@@ -102,15 +108,18 @@ namespace
 		if (a_msg->type == SKSE::MessagingInterface::kPostLoad) {
 			const dvb::Config cfg = dvb::LoadConfig();
 			ApplyLogLevel(cfg.logLevel);
-			if (!dvb::PerformanceProfile && cfg.disableVanityCamera)
-				dvb::VanityCamera::Install();  // independent of the server: the idle camera is a game setting
+			if constexpr (!dvb::PerformanceProfile)
+				if (cfg.disableVanityCamera)
+					dvb::VanityCamera::Install();  // independent of the server: the idle camera is a game setting
 			if (!cfg.enabled) {
 				logs::info("devbench: server disabled via config; not starting");
 			} else {
 				// Register built-in tools and wire the cross-plugin host API (which
 				// registers its self-test tool) BEFORE Start() so they appear on both
 				// transports from the first request; then attach game-event sources.
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 				g_config = cfg;  // kept for kInputLoaded (input sink registers later)
+#endif
 				g_server = new dvb::Server("127.0.0.1", cfg.port);
 				g_server->Events().SetFrameProvider(&dvb::game::CurrentFrame);
 				g_server->SetAllowedOrigins(cfg.allowedOrigins);
@@ -161,24 +170,28 @@ namespace
 						logs::error("devbench: Stop() also failed");
 					}
 				}
-				dvb::InstallGameEvents(g_server->Events(), !dvb::PerformanceProfile);
-				if constexpr (!dvb::PerformanceProfile) {
-					dvb::StallWatchdog::Start(g_server->Events(), cfg.stallWatchdogMs);
-					dvb::ConsoleHook::Install(g_server->Events());  // observe console commands as events / for recording
-					dvb::CameraOrbit::Install();
-					dvb::ConsoleLogCapture::InstallPrintHook();
+				dvb::InstallGameEvents(g_server->Events());
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
+				dvb::StallWatchdog::Start(g_server->Events(), cfg.stallWatchdogMs);
+				dvb::ConsoleHook::Install(g_server->Events());  // observe console commands as events / for recording
+				dvb::CameraOrbit::Install();
+				dvb::ConsoleLogCapture::InstallPrintHook();
 
-					// Receive cross-plugin interface requests from ANY plugin (nullptr sender),
-					// so consumer mods' dispatches reach us (mirrors MergeMapper). Registered
-					// at kPostLoad, before consumers request at their kDataLoaded.
-					if (auto* m = SKSE::GetMessagingInterface())
-						m->RegisterListener(nullptr, OnInterfaceMessage);
-				}
+				// Receive cross-plugin interface requests from ANY plugin (nullptr sender),
+				// so consumer mods' dispatches reach us (mirrors MergeMapper). Registered
+				// at kPostLoad, before consumers request at their kDataLoaded.
+				if (auto* m = SKSE::GetMessagingInterface())
+					m->RegisterListener(nullptr, OnInterfaceMessage);
+#endif
 			}
 		}
+#ifdef DEVBENCH_PERFORMANCE_PROFILE
+		if (g_server)
+			dvb::OnSKSEMessage(a_msg->type);
+#else
 		// Register input hotkeys at kInputLoaded — BSInputDeviceManager is null at kPostLoad,
 		// so registering then silently no-ops. kInputLoaded fires once the input subsystem is up.
-		if (a_msg->type == SKSE::MessagingInterface::kInputLoaded && g_server && !dvb::PerformanceProfile) {
+		if (a_msg->type == SKSE::MessagingInterface::kInputLoaded && g_server) {
 			dvb::MarkKeyboardInputReady();
 			dvb::MarkVRInputReady(g_server->Events());
 			dvb::InstallInputHotkeys(g_server->Tools(), g_config);
@@ -187,7 +200,7 @@ namespace
 		// Register the optional in-game menus at kDataLoaded (the frameworks are up by then). Each
 		// is inert if its framework isn't installed; both drive devbench via dvb::RunTool, so they
 		// need the server (g_server). SMF and FUCK are independent — host either, both, or neither.
-		if (a_msg->type == SKSE::MessagingInterface::kDataLoaded && g_server && !dvb::PerformanceProfile) {
+		if (a_msg->type == SKSE::MessagingInterface::kDataLoaded && g_server) {
 			dvb::SavePluginCheck::OnDataLoaded();
 			if (g_config.alwaysActive) {
 				if (dvb::BackgroundRun::SetAlwaysActive(true))
@@ -199,9 +212,7 @@ namespace
 			dvb::UI::RegisterFuck();
 		}
 
-		if (g_server && dvb::PerformanceProfile)
-			dvb::OnSKSEMessage(a_msg->type);
-		if (g_server && !dvb::PerformanceProfile) {
+		if (g_server) {
 			// Never carry a synthetic held key across a scene reset. This callback is on Skyrim's
 			// main thread, so the keyboard layer hands cleanup to a worker and returns immediately.
 			if (a_msg->type == SKSE::MessagingInterface::kPreLoadGame) {
@@ -238,6 +249,7 @@ namespace
 			if (a_msg->type == SKSE::MessagingInterface::kPostLoadGame)
 				dvb::OnPostLoadGame();
 		}
+#endif
 	}
 }
 

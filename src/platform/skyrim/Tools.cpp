@@ -70,6 +70,7 @@ namespace dvb
 {
 	namespace
 	{
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 		// Main thread. What the orbit was asked for and whether it has applied yet (it applies on the next
 		// third-person camera update).
 		json OrbitJson()
@@ -247,6 +248,7 @@ namespace dvb
 			}
 			return out;
 		}
+#endif
 
 		namespace fs = std::filesystem;
 
@@ -432,6 +434,7 @@ namespace dvb
 				a_out["metaNote"] = "none of the matched saves' .ess headers could be read";
 		}
 
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 		// Pending until the main thread starts the delete; Abandoned when the caller timed out first, so a late task is a no-op.
 		struct DeleteJob
 		{
@@ -444,6 +447,7 @@ namespace dvb
 			std::atomic<int>                 state{ kPending };
 			std::promise<SaveDelete::Result> result;
 		};
+#endif
 
 		// game: programmatic save / load / list. Named saves use SKSE's Game.SaveGame
 		// request; loads use BGSSaveLoadManager. loadLast gives a settled real-save
@@ -459,7 +463,7 @@ namespace dvb
 				});
 		}
 
-		json GameHandler(const json& a_args, const ToolContext& a_ctx)
+		json GameHandler(const json& a_args, [[maybe_unused]] const ToolContext& a_ctx)
 		{
 			const std::string action = a_args.value("action", std::string{});
 
@@ -497,6 +501,7 @@ namespace dvb
 				return out;
 			}
 
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 			if (action == "advanceTime") {
 				constexpr double kMaxAbsHours = 100000.0;  // matches the 'wait'/'sleep' tools' cap
 				const double     hours = a_args.value("hours", 0.0);
@@ -674,6 +679,7 @@ namespace dvb
 				}
 				return out;
 			}
+#endif
 
 			auto* task = SKSE::GetTaskInterface();
 			if (!task)
@@ -700,7 +706,7 @@ namespace dvb
 					out["pluginCheck"] = std::move(pluginCheck);
 				return out;
 			}
-			if (action == "save" || action == "load") {
+			if ((!PerformanceProfile && action == "save") || action == "load") {
 				const std::string name = a_args.value("name", a_args.value("save", std::string{}));
 				if (name.empty())
 					throw ToolError(400, std::format("action '{}' requires a 'name'", action));
@@ -725,7 +731,8 @@ namespace dvb
 				if (isSave) {
 					// SKSE tasks can run on worker threads. Synchronous Save can deadlock
 					// against the main thread's VM lock, so use SKSE's save request.
-					Papyrus::QueueCall(json{ { "script", "Game" }, { "function", "SaveGame" }, { "args", json::array({ name }) } });
+					if constexpr (!PerformanceProfile)
+						Papyrus::QueueCall(json{ { "script", "Game" }, { "function", "SaveGame" }, { "args", json::array({ name }) } });
 				} else {
 					QueueNamedLoad(file);
 				}
@@ -738,6 +745,7 @@ namespace dvb
 				}
 				return out;
 			}
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 			if (action == "delete") {
 				// The engine deletes from its own saves directory, so a 'dir' override would validate one file and delete another.
 				if (a_args.contains("dir"))
@@ -782,8 +790,12 @@ namespace dvb
 				}
 			}
 			throw ToolError(400, std::format("unknown action '{}' (list|save|load|loadLast|delete|advanceTime|getTimeScale|setTimeScale|getDifficulty|setDifficulty|getAlwaysActive|setAlwaysActive)", action));
+#else
+			throw ToolError(400, "Performance game control requires list, load or loadLast");
+#endif
 		}
 
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 		bool ContainsCI(const std::string& a_hay, const std::string& a_needle);  // defined below (near CheckState)
 		using FormLookup::LookupFormArg;
 
@@ -1060,6 +1072,7 @@ namespace dvb
 			}
 			return json{ { "completed", true }, { "hours", hours } };
 		}
+#endif
 
 		// Identify any form as { formId, formType, name, editorId } — CommonLib's RE'd accessors.
 		json IdentifyForm(const RE::TESForm* a_form)
@@ -1077,6 +1090,7 @@ namespace dvb
 			return j;
 		}
 
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 		// Identify a placed reference — the form's identity plus its base object and position.
 		// Actors get a live combat snapshot (health, stamina, attack state, level, hostility) so 'refs formType=Actor'
 		// is an actual check on the NPCs in the scene, not just their names.
@@ -1528,13 +1542,14 @@ namespace dvb
 				return it->second;
 			return a_filter;
 		}
+#endif
 
 		// inspect: read live game state. The value-returning primitive — each read runs on the
 		// main thread and its result is returned synchronously, EXCEPT kind=health, which is
 		// answered off-thread for liveness (it must not depend on the main thread it reports on).
 		// Built-in kinds: state | health | vm | scene | refs; a consumer-registered kind (C-ABI
 		// RegisterToolExtension "inspect") is dispatched too, and 'extensions' lists those.
-		json InspectHandler(const json& a_args, const ToolContext& a_ctx)
+		json InspectHandler(const json& a_args, [[maybe_unused]] const ToolContext& a_ctx)
 		{
 			const std::string kind = a_args.value("kind", std::string("state"));
 
@@ -1576,6 +1591,7 @@ namespace dvb
 				return out;
 			}
 
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 			// vm: Papyrus VM health — how loaded the script engine is (spot script lag).
 			if (kind == "vm") {
 				return MainThread::RunAndWait([]() -> json {
@@ -1603,6 +1619,7 @@ namespace dvb
 					};
 				});
 			}
+#endif
 
 			// scene: the player's live context — cell/worldspace/location, position, time, weather.
 			if (kind == "scene") {
@@ -1629,6 +1646,7 @@ namespace dvb
 				});
 			}
 
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 			// mods: the active load order — the environment fingerprint a repro/CI run pins against.
 			// Full (ESM/ESP) and light (ESL/.esl, FE slot) plugins are separate index spaces, so they
 			// are reported separately with their load-order index. Uses the TESDataHandler accessors
@@ -2210,6 +2228,7 @@ namespace dvb
 
 			if (kind == "ray")
 				return RayCast::Handle(a_args);
+#endif
 
 			// 'registrants': who has requested the C-ABI interface, and what they registered
 			// through it — the human/agent-facing view of the ledger HostApi keeps. `capabilities`
@@ -2220,21 +2239,17 @@ namespace dvb
 			// confident lie; both lists are returned side by side instead.
 			if (kind == "registrants") {
 				json consumers = json::array();
-				for (const auto& c : HostApi::Consumers())
-					consumers.push_back(json{ { "name", c.name }, { "atEpoch", c.atEpoch }, { "atFrame", c.atFrame } });
-
 				json registrations = json::array();
-				for (const auto& r : HostApi::Registrations())
-					registrations.push_back(json{
-						{ "kind", r.kind }, { "name", r.name },
-						{ "atEpoch", r.atEpoch }, { "atFrame", r.atFrame }, { "replaced", r.replaced } });
-
-				json capabilities = json::object();
-				for (const char* base : { "capture", "inspect", "menu" }) {
-					json keys = json::array();
-					for (const auto& k : ToolExtensions::Keys(base))
-						keys.push_back(k);
-					capabilities[base] = std::move(keys);
+				json capabilities{ { "capture", json::array() }, { "inspect", json::array() }, { "menu", json::array() } };
+				if constexpr (!PerformanceProfile) {
+					for (const auto& c : HostApi::Consumers())
+						consumers.push_back(json{ { "name", c.name }, { "atEpoch", c.atEpoch }, { "atFrame", c.atFrame } });
+					for (const auto& r : HostApi::Registrations())
+						registrations.push_back(json{
+							{ "kind", r.kind }, { "name", r.name },
+							{ "atEpoch", r.atEpoch }, { "atFrame", r.atFrame }, { "replaced", r.replaced } });
+					for (auto& [base, keys] : capabilities.items())
+						keys = ToolExtensions::Keys(base);
 				}
 
 				return json{
@@ -2244,6 +2259,7 @@ namespace dvb
 				};
 			}
 
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 			// 'screenshots': list image files sitting in the vanilla screenshot directories,
 			// independent of the `capture` tool — lets a human/agent confirm where THIS install
 			// actually writes before relying on the capture tool's native fallback.
@@ -2274,8 +2290,12 @@ namespace dvb
 				return entry->handler(a_ctx.rawArgs ? *a_ctx.rawArgs : a_args, a_ctx);
 
 			throw ToolError(400, std::format("unknown kind '{}' (state|vm|scene|mods|player|inventory|quests|effects|refs|lights|draws|registrants|screenshots|extensions, or a registered kind — see inspect kind=extensions)", kind));
+#else
+			throw ToolError(400, "Performance inspection requires state, scene, health or registrants");
+#endif
 		}
 
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 		// camera: read or set the player camera point of view, so a recording can capture the
 		// POV (first/third/vanity) and a replay restore it — what's rendered differs by POV.
 		// action='get' returns the live POV synchronously; 'setPov' queues the switch onto the
@@ -3354,6 +3374,7 @@ namespace dvb
 			}
 			return s;
 		}
+#endif
 
 		// inspect/menu descriptors are REBUILT (not frozen at startup) so registered keys appear in
 		// tools/list. RegisterCoreTools registers these initially; the ToolExtensions change-listener
@@ -3422,12 +3443,14 @@ namespace dvb
 									{ "requireReached", json{ { "type", "boolean" }, { "description", "setTimeScale: answer 504 when the request has not reached the engine within waitMs, as before waitMs existed (default false: answer with its state)" } } },
 								} },
 			};
-			SavePluginCheck::Describe(game.description, game.inputSchema);
+			if constexpr (!PerformanceProfile)
+				SavePluginCheck::Describe(game.description, game.inputSchema);
 			game.description +=
 				" Loaded from a running game, a save with missing plugins can drop to the main menu without that prompt.";
 			return game;
 		}
 
+#ifndef DEVBENCH_PERFORMANCE_PROFILE
 		ToolDescriptor BuildInspectDescriptor()
 		{
 			ToolDescriptor inspect;
@@ -3599,15 +3622,16 @@ namespace dvb
 			ToolExtensions::MergeExtensionArgs(menu.name, menu.inputSchema);  // invoke name=<mod menu> gets the full args
 			return menu;
 		}
+#endif
 	}
 
 	/// Register built-in handlers and their shared REST/MCP discovery contracts.
 	void RegisterCoreTools(ToolRegistry& a_registry, EventBus& a_events)
 	{
-		if constexpr (PerformanceProfile) {
-			RegisterPerformanceTools(a_registry, BuildGameDescriptor(), GameHandler, BuildInspectDescriptor(), InspectHandler);
-			return;
-		}
+#ifdef DEVBENCH_PERFORMANCE_PROFILE
+		(void)a_events;
+		RegisterPerformanceTools(a_registry, BuildGameDescriptor(), GameHandler, InspectHandler);
+#else
 		RegisterInputTool(a_registry, a_events);
 
 		ToolDescriptor console;
@@ -4575,5 +4599,6 @@ namespace dvb
 		a_registry.Register(std::move(bridgeSetup), [](const json&, const ToolContext&) {
 			return BridgeDiscoveryInfo();
 		});
+#endif
 	}
 }

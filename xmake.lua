@@ -148,16 +148,34 @@ add_rules("commonlibsse-ng.plugin", {
     description = "MCP + REST test bench host for Skyrim mod development",
 })
 
--- sources. The layout is src/core (game-agnostic) + src/platform/<game>; the
--- recursive glob picks both up, and the Fallout platform is excluded because it
--- includes F4SE headers this target does not have.
-add_files("src/**.cpp")
-remove_files("src/platform/fallout4/**.cpp")
--- RecordingsMenu.cpp is SMF/cimgui and PCH-free — it belongs only to devbench-UI. The glob above
--- would otherwise also compile it here with the real-imgui PCH, which conflicts.
-remove_files("src/platform/skyrim/RecordingsMenu.cpp")
--- RecordingsMenuFuck.cpp is FUCK/real-imgui and PCH-free — it belongs only to devbench-UI-fuck.
-remove_files("src/platform/skyrim/RecordingsMenuFuck.cpp")
+-- Keep renderer, recording and input observers out of the measurement DLL, including static initializers.
+if has_config("performance_profile") then
+    add_files(
+        "src/core/Config.cpp",
+        "src/core/FilesLogic.cpp",
+        "src/core/Host.cpp",
+        "src/core/InspectLogic.cpp",
+        "src/core/Log.cpp",
+        "src/core/McpAdapter.cpp",
+        "src/core/RequestGuardLogic.cpp",
+        "src/core/RestAdapter.cpp",
+        "src/core/Server.cpp",
+        "src/core/ToolRegistry.cpp",
+        "src/platform/skyrim/BackgroundRun.cpp",
+        "src/platform/skyrim/CsxProfilerClient.cpp",
+        "src/platform/skyrim/GameEvents.cpp",
+        "src/platform/skyrim/GameState.cpp",
+        "src/platform/skyrim/MainThread.cpp",
+        "src/platform/skyrim/PerformanceTools.cpp",
+        "src/platform/skyrim/SkyrimHost.cpp",
+        "src/platform/skyrim/Tools.cpp",
+        "src/platform/skyrim/main.cpp"
+    )
+else
+    add_files("src/core/**.cpp", "src/platform/skyrim/**.cpp")
+    -- The two in-game menus have their own PCH-free targets.
+    remove_files("src/platform/skyrim/RecordingsMenu.cpp", "src/platform/skyrim/RecordingsMenuFuck.cpp")
+end
 add_headerfiles("src/**.h")
 -- "src" resolves core/... includes; "src/platform/skyrim" lets the Skyrim sources
 -- keep including their siblings unqualified.
