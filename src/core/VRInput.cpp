@@ -7,6 +7,7 @@
 #include "core/PoseControl.h"
 #include "core/ToolRegistry.h"
 #include "core/VRControllerProps.h"
+#include "core/VRHookChain.h"
 #include "core/VRHost.h"
 #include "core/VRInputState.h"
 
@@ -48,9 +49,7 @@ namespace dvb
 		constexpr auto        kControllerRestoreWaitTimeout = std::chrono::seconds(30);
 		constexpr auto        kControllerRecoveryRetryDelay = std::chrono::seconds(1);
 
-		// Vtable slots from the pinned OpenVR IVRCompositor_022 and IVRSystem_019 ABIs.
-		constexpr std::size_t kIVRCompositorWaitGetPosesSlot = 2;
-		constexpr std::size_t kIVRCompositorGetLastPosesSlot = 3;
+		// Vtable slots from the pinned OpenVR IVRSystem_019 ABI.
 		constexpr std::size_t kIVRSystemGetDeviceToAbsoluteTrackingPoseSlot = 11;
 		constexpr std::size_t kIVRSystemGetTrackedDeviceIndexForControllerRoleSlot = 18;
 		constexpr std::size_t kIVRSystemGetControllerRoleForTrackedDeviceIndexSlot = 19;
@@ -70,7 +69,7 @@ namespace dvb
 			bool        closestToRuntime;
 		};
 		// Written once by InstallHooks before g_vrReady is set; read-only afterwards.
-		std::vector<HookSlot> g_hookSlots;
+		std::array<HookSlot, 11> g_hookSlots{};
 
 		HMODULE ModuleOf(const void* a_address)
 		{
@@ -78,28 +77,6 @@ namespace dvb
 			GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
 				static_cast<LPCWSTR>(a_address), &module);
 			return module;
-		}
-
-		/**
-		 * Replaces one slot of a COM-style object's vtable and returns the previous entry.
-		 * The vtable is shared by every holder of the interface, so a hook installed later on
-		 * the same slot (another mod) runs before this one and chains to it. Records whether
-		 * the previous entry still pointed into the runtime module that owns the vtable, i.e.
-		 * whether devbench sits closest to the runtime on that slot.
-		 */
-		template <class Fn>
-		void PatchSlot(void* a_object, std::size_t a_slot, const char* a_name, Fn a_hook, Fn& a_original)
-		{
-			auto** vtable = *static_cast<void***>(a_object);
-			DWORD  oldProtect = 0;
-			VirtualProtect(&vtable[a_slot], sizeof(void*), PAGE_EXECUTE_READWRITE, &oldProtect);
-			void* previous = vtable[a_slot];
-			// before the slot: the game calls the hook from its own threads as soon as it is in
-			a_original = reinterpret_cast<Fn>(previous);
-			InterlockedExchangePointer(&vtable[a_slot], reinterpret_cast<void*>(a_hook));
-			VirtualProtect(&vtable[a_slot], sizeof(void*), oldProtect, &oldProtect);
-			const HMODULE runtime = ModuleOf(vtable);
-			g_hookSlots.push_back({ a_name, runtime && ModuleOf(previous) == runtime });
 		}
 
 		json HooksJson()
@@ -221,7 +198,7 @@ namespace dvb
 				json            out{
 					{ "contract", ContractJson() },
 					{ "device", kDevice },
-					{ "ready", g_vrReady.load(std::memory_order_relaxed) },
+					{ "ready", g_vrReady.load(std::memory_order_acquire) },
 					{ "active", m_transaction.Active() },
 					{ "starting", m_transaction.Starting() },
 					{ "restoring", m_transaction.Restoring() },
@@ -248,7 +225,7 @@ namespace dvb
 
 			json Start(const json& a_args, const std::string& a_owner, bool a_internal)
 			{
-				if (!g_vrReady.load(std::memory_order_relaxed))
+				if (!g_vrReady.load(std::memory_order_acquire))
 					throw ToolError(503, "OpenVR tracked-set injection is not ready; the VR game and its OpenVR interfaces must be initialized");
 				if (!a_args.contains("frames"))
 					throw ToolError(400, "VR tracked-set sequence requires 'frames'");
@@ -881,7 +858,7 @@ namespace dvb
 
 		json ObservePhysicalTrackedSet()
 		{
-			if (!g_vrReady.load(std::memory_order_relaxed))
+			if (!g_vrReady.load(std::memory_order_acquire))
 				throw ToolError(503, "OpenVR tracked-set observation is not ready");
 			auto* system = vrhost::System();
 			if (!system)
@@ -1089,28 +1066,39 @@ namespace dvb
 			return g_controllerStatePose(a_self, a_origin, a_index, a_state, a_size, a_pose);
 		}
 
-		bool InstallHooks()
+		VRInputInstall InstallHooks()
 		{
 			if (!host::Get().vr)
-				return false;
+				return VRInputInstall::Pending;
 			auto* system = vrhost::System();
 			auto* compositor = vrhost::Compositor();
 			if (!system || !compositor)
-				return false;
+				return VRInputInstall::Pending;
 
-			PatchSlot(compositor, kIVRCompositorWaitGetPosesSlot, "WaitGetPoses", &WaitGetPosesHook, g_waitGetPoses);
-			PatchSlot(compositor, kIVRCompositorGetLastPosesSlot, "GetLastPoses", &GetLastPosesHook, g_getLastPoses);
+			const std::array slots{
+				VRHookChain::PrepareSlot(compositor, VRHookChain::WaitGetPoses, "WaitGetPoses", &WaitGetPosesHook, g_waitGetPoses),
+				VRHookChain::PrepareSlot(compositor, VRHookChain::GetLastPoses, "GetLastPoses", &GetLastPosesHook, g_getLastPoses),
 
-			PatchSlot(system, kIVRSystemGetDeviceToAbsoluteTrackingPoseSlot, "GetDeviceToAbsoluteTrackingPose", &GetTrackingPoseHook, g_getTrackingPose);
-			PatchSlot(system, kIVRSystemGetTrackedDeviceIndexForControllerRoleSlot, "GetTrackedDeviceIndexForControllerRole", &RoleIndexHook, g_roleIndex);
-			PatchSlot(system, kIVRSystemGetControllerRoleForTrackedDeviceIndexSlot, "GetControllerRoleForTrackedDeviceIndex", &IndexRoleHook, g_indexRole);
-			PatchSlot(system, kIVRSystemGetTrackedDeviceClassSlot, "GetTrackedDeviceClass", &DeviceClassHook, g_deviceClass);
-			PatchSlot(system, kIVRSystemIsTrackedDeviceConnectedSlot, "IsTrackedDeviceConnected", &ConnectedHook, g_connected);
-			PatchSlot(system, kIVRSystemGetInt32TrackedDevicePropertySlot, "GetInt32TrackedDeviceProperty", &Int32PropertyHook, g_int32Property);
-			PatchSlot(system, kIVRSystemGetUint64TrackedDevicePropertySlot, "GetUint64TrackedDeviceProperty", &Uint64PropertyHook, g_uint64Property);
-			PatchSlot(system, kIVRSystemGetControllerStateSlot, "GetControllerState", &ControllerStateHook, g_controllerState);
-			PatchSlot(system, kIVRSystemGetControllerStateWithPoseSlot, "GetControllerStateWithPose", &ControllerStatePoseHook, g_controllerStatePose);
-			return true;
+				VRHookChain::PrepareSlot(system, kIVRSystemGetDeviceToAbsoluteTrackingPoseSlot, "GetDeviceToAbsoluteTrackingPose", &GetTrackingPoseHook, g_getTrackingPose),
+				VRHookChain::PrepareSlot(system, kIVRSystemGetTrackedDeviceIndexForControllerRoleSlot, "GetTrackedDeviceIndexForControllerRole", &RoleIndexHook, g_roleIndex),
+				VRHookChain::PrepareSlot(system, kIVRSystemGetControllerRoleForTrackedDeviceIndexSlot, "GetControllerRoleForTrackedDeviceIndex", &IndexRoleHook, g_indexRole),
+				VRHookChain::PrepareSlot(system, kIVRSystemGetTrackedDeviceClassSlot, "GetTrackedDeviceClass", &DeviceClassHook, g_deviceClass),
+				VRHookChain::PrepareSlot(system, kIVRSystemIsTrackedDeviceConnectedSlot, "IsTrackedDeviceConnected", &ConnectedHook, g_connected),
+				VRHookChain::PrepareSlot(system, kIVRSystemGetInt32TrackedDevicePropertySlot, "GetInt32TrackedDeviceProperty", &Int32PropertyHook, g_int32Property),
+				VRHookChain::PrepareSlot(system, kIVRSystemGetUint64TrackedDevicePropertySlot, "GetUint64TrackedDeviceProperty", &Uint64PropertyHook, g_uint64Property),
+				VRHookChain::PrepareSlot(system, kIVRSystemGetControllerStateSlot, "GetControllerState", &ControllerStateHook, g_controllerState),
+				VRHookChain::PrepareSlot(system, kIVRSystemGetControllerStateWithPoseSlot, "GetControllerStateWithPose", &ControllerStatePoseHook, g_controllerStatePose),
+			};
+			static_assert(slots.size() == g_hookSlots.size());
+			if (!VRHookChain::Install(slots))
+				return VRInputInstall::Failed;
+
+			for (std::size_t i = 0; i < slots.size(); ++i) {
+				const auto& slot = slots[i];
+				const auto  runtime = ModuleOf(slot.address);
+				g_hookSlots[i] = { slot.name, runtime && ModuleOf(slot.previous) == runtime };
+			}
+			return VRInputInstall::Ready;
 		}
 	}
 
@@ -1123,7 +1111,7 @@ namespace dvb
 			{ "version", json{ { "major", kVRContractVersion },
 							 { "minor", kVRContractMinorVersion } } },
 			{ "available", host::Get().vr },
-			{ "ready", g_vrReady.load(std::memory_order_relaxed) },
+			{ "ready", g_vrReady.load(std::memory_order_acquire) },
 			{ "device", kDevice },
 			{ "atomicDevices", json::array({ "hmd", "left", "right" }) },
 			{ "injection", "OpenVR IVRCompositor poses + IVRSystem controller state" },
@@ -1223,24 +1211,26 @@ namespace dvb
 		}
 	}
 
-	/**
-	 * Installs the hooks once the OpenVR interfaces exist. Idempotent and safe to call
-	 * repeatedly from any thread: a platform that cannot tell when OpenVR comes up retries
-	 * until this returns true. The "unavailable" warning is logged once.
-	 */
-	bool MarkVRInputReady(EventBus& a_events)
+	/** Retry missing interfaces, but never republish a chain that could already be executing. */
+	VRInputInstall MarkVRInputReady(EventBus& a_events)
 	{
-		std::lock_guard lock(g_installMutex);
-		if (g_vrReady.load(std::memory_order_relaxed))
-			return true;
+		std::lock_guard       lock(g_installMutex);
+		static VRInputInstall state = VRInputInstall::Pending;
+		if (state != VRInputInstall::Pending)
+			return state;
 		VRTrackedSetManager::Get().SetEvents(a_events);
-		if (!InstallHooks()) {
+		state = InstallHooks();
+		if (state == VRInputInstall::Failed) {
+			dlog::error("devbench: OpenVR input disabled after failed hook installation");
+			return state;
+		}
+		if (state == VRInputInstall::Pending) {
 			static bool warned = false;
 			if (host::Get().vr && !warned) {
 				warned = true;
 				dlog::warn("devbench: atomic HMD/controller input API unavailable (OpenVR interfaces not initialized)");
 			}
-			return false;
+			return state;
 		}
 		g_vrReady.store(true, std::memory_order_release);
 		std::string behind;
@@ -1250,12 +1240,12 @@ namespace dvb
 		dlog::info("devbench: atomic HMD/controller input API ready (contract v{}, OpenVR pass-through hooks)", kVRContractVersion);
 		if (!behind.empty())
 			dlog::warn("devbench: another hook was already on OpenVR {}; injected input there skips it", behind);
-		return true;
+		return state;
 	}
 
 	void ReleaseVRInputForLifecycle(const char* a_reason)
 	{
-		if (!g_vrReady.load(std::memory_order_relaxed))
+		if (!g_vrReady.load(std::memory_order_acquire))
 			return;
 		const std::string reason = a_reason ? a_reason : "lifecycle";
 		try {

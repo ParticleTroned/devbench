@@ -198,12 +198,12 @@ namespace
 	 */
 	void InstallVRInput(bool a_lastChance)
 	{
-		if (!REL::Module::IsVR() || dvb::MarkVRInputReady(g_server->Events()) || !a_lastChance)
+		if (!REL::Module::IsVR() || dvb::MarkVRInputReady(g_server->Events()) != dvb::VRInputInstall::Pending || !a_lastChance)
 			return;
 		std::thread([] {
 			for (int attempt = 0; attempt < 240; ++attempt) {
 				std::this_thread::sleep_for(std::chrono::milliseconds(250));
-				if (dvb::MarkVRInputReady(g_server->Events()))
+				if (dvb::MarkVRInputReady(g_server->Events()) != dvb::VRInputInstall::Pending)
 					return;
 			}
 			logs::warn("devbench: OpenVR interfaces never became available; VR input stays unavailable");

@@ -20,9 +20,14 @@ namespace dvb
 	/// carrying that token replaces it in place.
 	bool VRSequenceHeldBy(std::string_view a_owner, std::string_view a_controlToken);
 
-	// Installs process-lifetime pass-through OpenVR interface hooks. They alter data only while
-	// one owned atomic sequence is active; otherwise every call reaches the original runtime.
-	// Returns true once installed; idempotent, so a platform may retry until OpenVR is up.
-	bool MarkVRInputReady(EventBus& a_events);
-	void ReleaseVRInputForLifecycle(const char* a_reason);
+	enum class VRInputInstall
+	{
+		Pending,
+		Ready,
+		Failed
+	};
+
+	/** Install once. Only missing interfaces (Pending) are safe to retry. */
+	VRInputInstall MarkVRInputReady(EventBus& a_events);
+	void           ReleaseVRInputForLifecycle(const char* a_reason);
 }
